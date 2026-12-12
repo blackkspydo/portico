@@ -245,6 +245,8 @@ func (c *Client) Pair(ctx context.Context, code string) (Status, error) {
 type Status struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
+	// TunnelID is the tunnel the dashboard has on record for this machine, if any.
+	TunnelID string `json:"tunnelId"`
 }
 
 func (s Status) Approved() bool { return s.Status == "active" }

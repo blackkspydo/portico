@@ -3,8 +3,8 @@
 One dashboard for reaching the web services on your own machines, privately, from anywhere. Built on
 Cloudflare Tunnel, running entirely in your own Cloudflare account.
 
-> Status: early. `portico init` deploys the dashboard and machines can be paired with it. Tunnels
-> and services are next. See [docs/PLAN.md](docs/PLAN.md).
+> Status: early. `portico init` deploys the dashboard, machines can be paired with it, and each one
+> gets a Cloudflare Tunnel that `portico agent run` keeps connected. Services are next. See [docs/PLAN.md](docs/PLAN.md).
 
 ## What it will do
 
@@ -37,9 +37,13 @@ skip that). To add another machine, choose "Add a machine" in the dashboard, the
 
 ```sh
 portico agent pair --url https://portico.<your domain>   # asks for the code the dashboard shows
+portico agent run                                        # connect it, and keep it connected
 portico agent status                                     # is this machine approved?
 portico agent forget                                     # delete this machine's key
 ```
+
+`agent run` needs [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)
+installed. The tunnel serves nothing yet; adding services comes next.
 
 The machine shows a fingerprint. Approve it in the dashboard only if the same fingerprint appears there.
 

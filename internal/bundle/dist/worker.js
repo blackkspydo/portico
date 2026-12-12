@@ -56,12 +56,14 @@ var dashboard_default = `<!doctype html>
       <p class="muted">The code works once and stops working at <span id="expires"></span>. The machine then appears below for you to approve.</p>
     </div>
     <p id="error" class="warn" hidden></p>
+    <p id="cleanup" class="warn small" hidden></p>
     <div id="machines"><p class="muted">Loading\u2026</p></div>
   </div>
 </main>
 <script>
   (() => {
     const $ = (id) => document.getElementById(id);
+    let apiReady = true;
     const set = (id, text, cls) => { const el = $(id); el.textContent = text; if (cls) el.className = cls; };
     const el = (tag, text, cls) => { const node = document.createElement(tag); if (text) node.textContent = text; if (cls) node.className = cls; return node; };
 
@@ -70,7 +72,12 @@ var dashboard_default = `<!doctype html>
       // Marks the request as coming from this page; the server refuses changes without it.
       if (method !== "GET") headers["x-portico-request"] = "1";
       const res = await fetch(path, { method, headers });
-      if (!res.ok) throw new Error(res.status === 403 ? "Your login has expired. Refresh the page." : "Request failed (" + res.status + ").");
+      if (!res.ok) {
+        const reasons = {
+          403: "Your login has expired. Refresh the page.",
+        };
+        throw new Error(reasons[res.status] || "Request failed (" + res.status + ").");
+      }
       return res.json();
     }
     function fail(error) { const box = $("error"); box.textContent = error.message; box.hidden = false; }
@@ -105,7 +112,17 @@ var dashboard_default = `<!doctype html>
         const pending = machine.status === "pending";
         about.append(el("div", pending
           ? "Waiting for your approval. Check that the machine shows the same fingerprint: " + machine.fingerprint
-          : "Fingerprint " + machine.fingerprint + " \xB7 last seen " + ago(machine.lastSeenAt), pending ? "warn small" : "muted small"));
+          : "Fingerprint " + machine.fingerprint + " \xB7 last check-in " + ago(machine.lastSeenAt), pending ? "warn small" : "muted small"));
+        if (!pending) {
+          const states = {
+            online: ["Online", "ok small"],
+            offline: ["Offline. Run \`portico agent run\` on the machine.", "warn small"],
+            none: ["Not connected yet. Run \`portico agent run\` on the machine.", "muted small"],
+            unknown: ["Connection unknown: Cloudflare could not be asked.", "muted small"],
+          };
+          const [text, cls] = states[machine.connection] || states.unknown;
+          about.append(el("div", text, cls));
+        }
         const actions = el("div", "", "actions");
         if (pending) actions.append(button("Approve", () => api("POST", "/api/machines/" + machine.id + "/approve")));
         actions.append(button(pending ? "Reject" : "Remove", async () => {
@@ -116,7 +133,16 @@ var dashboard_default = `<!doctype html>
       }
     }
 
-    async function loadMachines() { render((await api("GET", "/api/machines")).machines); }
+    async function loadMachines() {
+      const list = await api("GET", "/api/machines");
+      render(list.machines);
+      const note = $("cleanup");
+      note.hidden = !list.cleanupPending;
+      note.textContent = !list.cleanupPending ? ""
+        : apiReady
+          ? "A removed machine can no longer talk to this dashboard, but its tunnel has not been confirmed deleted yet. Until it is, the tunnel may still be connected. This page keeps trying."
+          : "A removed machine's tunnel is still active, and this dashboard has no Cloudflare access to delete it. Run \`portico init\` again on the computer that set Portico up, or delete the tunnel in the Cloudflare dashboard.";
+    }
 
     $("add").addEventListener("click", async () => {
       $("add").disabled = true;
@@ -136,13 +162,14 @@ var dashboard_default = `<!doctype html>
         const me = await api("GET", "/api/me");
         set("email", me.email);
         set("version", me.version);
+        apiReady = me.apiTokenReady;
         set("token", me.apiTokenReady ? "Ready" : "Not set up", me.apiTokenReady ? "ok" : "warn");
         await loadMachines();
       } catch (error) {
         set("email", "Could not load. Refresh the page.", "warn");
       }
       // Keeps the list current while a machine is being added or approved.
-      setInterval(() => { if (!document.hidden) loadMachines().catch(() => {}); }, 5000);
+      setInterval(() => { if (!document.hidden) loadMachines().catch(() => {}); }, 10000);
     })();
   })();
 <\/script>
@@ -280,6 +307,78 @@ function parseJsonObject(bytes) {
   }
 }
 
+// src/cloudflare.ts
+var CloudflareError = class extends Error {
+  status;
+  constructor(status, message) {
+    super(message), this.status = status;
+  }
+};
+function cloudflareClient(token, accountId, fetcher = (url, init) => fetch(url, init)) {
+  let base = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/cfd_tunnel`;
+  async function call(method, path, body) {
+    let response = await fetcher(base + path, {
+      method,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: body === void 0 ? void 0 : JSON.stringify(body),
+      // An API answer must never be followed somewhere else with the token attached.
+      redirect: "manual"
+    }), parsed = null;
+    try {
+      parsed = await response.json();
+    } catch {
+    }
+    if (!response.ok || !parsed?.success)
+      throw new CloudflareError(response.status, parsed?.errors?.[0]?.message ?? `HTTP ${response.status}`);
+    return parsed.result;
+  }
+  let gone = (error) => error instanceof CloudflareError && error.status === 404;
+  return {
+    accountId,
+    async createTunnel(name, secretBase64) {
+      let tunnel2 = await call("POST", "", { name, tunnel_secret: secretBase64, config_src: "local" });
+      if (!/^[0-9a-f-]{36}$/.test(tunnel2.id ?? "")) throw new CloudflareError(502, "Cloudflare returned no tunnel ID");
+      return tunnel2.id;
+    },
+    async deleteTunnel(id) {
+      let path = `/${encodeURIComponent(id)}`;
+      try {
+        await call("DELETE", `${path}/connections`);
+      } catch (error) {
+        if (!gone(error)) throw error;
+      }
+      try {
+        await call("DELETE", path);
+      } catch (error) {
+        if (!gone(error)) throw error;
+      }
+    },
+    async findTunnel(name) {
+      return (await call("GET", `?is_deleted=false&name=${encodeURIComponent(name)}`)).find((tunnel2) => tunnel2.name === name)?.id ?? null;
+    },
+    async tunnelExists(id) {
+      try {
+        return !(await call("GET", `/${encodeURIComponent(id)}`)).deleted_at;
+      } catch (error) {
+        if (gone(error)) return !1;
+        throw error;
+      }
+    },
+    async tunnelStatuses(prefix) {
+      let statuses = /* @__PURE__ */ new Map(), perPage = 1e3;
+      for (let page = 1; page <= 20; page++) {
+        let found = await call(
+          "GET",
+          `?is_deleted=false&per_page=${perPage}&page=${page}&include_prefix=${encodeURIComponent(prefix)}`
+        );
+        for (let tunnel2 of found) statuses.set(tunnel2.id, tunnel2.status);
+        if (found.length < perPage) break;
+      }
+      return statuses;
+    }
+  };
+}
+
 // src/agentauth.ts
 var CLOCK_SKEW_SECONDS2 = 300;
 function signingInput(parts) {
@@ -326,7 +425,7 @@ async function verifySignedRequest(request, body, options) {
 }
 
 // src/machines.ts
-var PAIRING_CODE_TTL_SECONDS = 600, MAX_OPEN_CODES = 5, CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ", CODE_LENGTH = 10, MACHINE_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$/, MACHINE_ID = /^[0-9a-f]{16}$/;
+var tunnelPrefix = (ctx) => `portico-${ctx.installId}-`, tunnelName = (ctx, machineId) => tunnelPrefix(ctx) + machineId, TUNNEL_WORK_SECONDS = 60, PAIRING_CODE_TTL_SECONDS = 600, MAX_OPEN_CODES = 5, CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ", CODE_LENGTH = 10, MACHINE_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$/, MACHINE_ID = /^[0-9a-f]{16}$/;
 function newPairingCode() {
   let bytes = crypto.getRandomValues(new Uint8Array(CODE_LENGTH));
   return Array.from(bytes, (byte) => CODE_ALPHABET[byte & 31]).join("");
@@ -338,10 +437,26 @@ function normalizeCode(input) {
   return code;
 }
 var hashCode = (code) => sha256Hex(`portico-pairing-code-v1:${code}`);
-async function listMachines(db) {
-  let { results } = await db.prepare("SELECT id, name, fingerprint, status, created_at, approved_at, last_seen_at FROM machines ORDER BY created_at").all();
+async function listMachines(ctx) {
+  let cleanupPending = await cleanUpTunnels(ctx), { results } = await ctx.db.prepare(
+    "SELECT m.id, m.name, m.fingerprint, m.status, m.created_at, m.approved_at, m.last_seen_at, t.tunnel_id FROM machines m LEFT JOIN tunnels t ON t.machine_id = m.id AND t.state = 'ready' ORDER BY m.created_at"
+  ).all(), statuses = null;
+  if (ctx.cloudflare && results.some((row) => row.tunnel_id))
+    try {
+      statuses = await ctx.cloudflare.tunnelStatuses(tunnelPrefix(ctx));
+    } catch (error) {
+      console.warn("tunnel status unavailable", String(error));
+    }
+  let connection = (tunnelId) => {
+    if (!tunnelId) return "none";
+    if (!statuses) return "unknown";
+    let status = statuses.get(tunnelId);
+    return status === "healthy" || status === "degraded" ? "online" : "offline";
+  };
   return json({
+    cleanupPending,
     machines: results.map((row) => ({
+      connection: connection(row.tunnel_id),
       id: row.id,
       name: row.name,
       fingerprint: row.fingerprint,
@@ -363,21 +478,89 @@ async function createPairingCode(db, nowMs) {
 async function approveMachine(db, id, nowMs) {
   return MACHINE_ID.test(id) ? (await db.prepare("UPDATE machines SET status = 'active', approved_at = ?2 WHERE id = ?1 AND status = 'pending'").bind(id, Math.floor(nowMs / 1e3)).run()).meta.changes === 1 ? json({ ok: !0 }) : await db.prepare("SELECT 1 AS x FROM machines WHERE id = ?1").bind(id).first() ? json({ ok: !0 }) : json({ error: "not-found" }, 404) : json({ error: "not-found" }, 404);
 }
-async function removeMachine(db, id) {
+async function removeMachine(ctx, id) {
   if (!MACHINE_ID.test(id)) return json({ error: "not-found" }, 404);
-  let [removed] = await db.batch([
-    db.prepare("DELETE FROM machines WHERE id = ?1").bind(id),
-    db.prepare("DELETE FROM agent_nonces WHERE machine_id = ?1").bind(id)
+  let [removed] = await ctx.db.batch([
+    ctx.db.prepare("DELETE FROM machines WHERE id = ?1").bind(id),
+    ctx.db.prepare("DELETE FROM agent_nonces WHERE machine_id = ?1").bind(id),
+    ctx.db.prepare("UPDATE tunnels SET state = 'removing', op_id = NULL WHERE machine_id = ?1").bind(id)
   ]);
-  return removed.meta.changes === 1 ? json({ ok: !0 }) : json({ error: "not-found" }, 404);
+  return removed.meta.changes !== 1 ? json({ error: "not-found" }, 404) : json({ ok: !0, cleanupPending: await cleanUpTunnels(ctx) });
+}
+async function cleanUpTunnels(ctx) {
+  let { results } = await ctx.db.prepare("SELECT machine_id, tunnel_id, started_at FROM tunnels WHERE state = 'removing'").all();
+  if (results.length === 0 || !ctx.cloudflare) return results.length;
+  let now = Math.floor(ctx.nowMs / 1e3), pending2 = 0;
+  for (let row of results)
+    try {
+      row.tunnel_id && await ctx.cloudflare.deleteTunnel(row.tunnel_id);
+      let stray = await ctx.cloudflare.findTunnel(tunnelName(ctx, row.machine_id));
+      if (stray && await ctx.cloudflare.deleteTunnel(stray), row.started_at > now - 2 * TUNNEL_WORK_SECONDS) {
+        pending2++;
+        continue;
+      }
+      await ctx.db.prepare("DELETE FROM tunnels WHERE machine_id = ?1 AND state = 'removing'").bind(row.machine_id).run();
+    } catch (error) {
+      console.warn("tunnel not removed yet", String(error)), pending2++;
+    }
+  return pending2;
 }
 var unauthorized = () => json({ error: "unauthorized" }, 401), clockError = (nowMs) => json({ error: "clock", now: Math.floor(nowMs / 1e3) }, 401);
-async function handleAgent(request, db, host, nowMs) {
+async function handleAgent(request, ctx) {
   let path = new URL(request.url).pathname;
-  if (path !== "/agent/pair" && path !== "/agent/hello") return json({ error: "not-found" }, 404);
+  if (path !== "/agent/pair" && path !== "/agent/hello" && path !== "/agent/tunnel") return json({ error: "not-found" }, 404);
   if (request.method !== "POST") return json({ error: "method-not-allowed" }, 405);
   let body = await readBody(request);
-  return body ? path === "/agent/pair" ? pair(request, body, db, host, nowMs) : hello(request, body, db, host, nowMs) : json({ error: "too-large" }, 413);
+  if (!body) return json({ error: "too-large" }, 413);
+  let { db, host, nowMs } = ctx;
+  return path === "/agent/pair" ? pair(request, body, db, host, nowMs) : path === "/agent/hello" ? hello(request, body, db, host, nowMs) : tunnel(request, body, ctx);
+}
+async function tunnel(request, body, ctx) {
+  let machine = await authenticateMachine(request, body, ctx.db, ctx.host, ctx.nowMs);
+  if (machine instanceof Response) return machine;
+  let cf = ctx.cloudflare;
+  if (!cf) return json({ error: "no-api-access" }, 503);
+  let secret = parseJsonObject(body)?.tunnelSecret;
+  if (typeof secret != "string" || !/^[A-Za-z0-9+/]{43}=$/.test(secret)) return json({ error: "bad-request" }, 400);
+  let secretHash = await sha256Hex(`portico-tunnel-secret-v1:${secret}`), answer = (tunnelId, status) => json({ tunnelId, accountTag: cf.accountId }, status), now = Math.floor(ctx.nowMs / 1e3), row;
+  try {
+    if (row = await ctx.db.prepare("SELECT tunnel_id, secret_hash, state FROM tunnels WHERE machine_id = ?1").bind(machine.id).first(), row?.state === "ready" && row.tunnel_id && row.secret_hash === secretHash && await cf.tunnelExists(row.tunnel_id))
+      return await ctx.db.prepare("UPDATE machines SET last_seen_at = ?2 WHERE id = ?1").bind(machine.id, now).run(), answer(row.tunnel_id, 200);
+  } catch (error) {
+    return console.warn("tunnel request failed", String(error)), json({ error: "cloudflare-failed" }, 502);
+  }
+  let opId = randomHex(8);
+  if ((await ctx.db.prepare(
+    "INSERT INTO tunnels (machine_id, tunnel_id, secret_hash, state, op_id, started_at) SELECT ?1, NULL, ?2, 'creating', ?3, ?4 WHERE EXISTS (SELECT 1 FROM machines WHERE id = ?1 AND status = 'active') ON CONFLICT(machine_id) DO UPDATE SET secret_hash = excluded.secret_hash, state = 'creating', op_id = excluded.op_id, started_at = excluded.started_at WHERE tunnels.state IN ('ready', 'failed') OR (tunnels.state = 'creating' AND tunnels.started_at <= ?4 - ?5)"
+  ).bind(machine.id, secretHash, opId, now, TUNNEL_WORK_SECONDS).run()).meta.changes !== 1) return json({ error: "try-again" }, 409);
+  let name = tunnelName(ctx, machine.id), stillMine = async () => (await ctx.db.prepare("UPDATE tunnels SET tunnel_id = NULL WHERE machine_id = ?1 AND op_id = ?2 AND state = 'creating'").bind(machine.id, opId).run()).meta.changes === 1, created = null;
+  try {
+    if (row?.tunnel_id && await cf.deleteTunnel(row.tunnel_id), !await stillMine()) return json({ error: "try-again" }, 409);
+    let stray = await cf.findTunnel(name);
+    if (stray) {
+      if (!await stillMine()) return json({ error: "try-again" }, 409);
+      await cf.deleteTunnel(stray);
+    }
+    if (!await stillMine()) return json({ error: "try-again" }, 409);
+    if (created = await cf.createTunnel(name, secret), (await ctx.db.prepare(
+      "UPDATE tunnels SET tunnel_id = ?3, state = 'ready', op_id = NULL WHERE machine_id = ?1 AND op_id = ?2 AND state = 'creating' AND EXISTS (SELECT 1 FROM machines WHERE id = ?1 AND status = 'active')"
+    ).bind(machine.id, opId, created).run()).meta.changes === 1)
+      return await ctx.db.prepare("UPDATE machines SET last_seen_at = ?2 WHERE id = ?1").bind(machine.id, now).run(), answer(created, 201);
+  } catch (error) {
+    console.warn("tunnel request failed", String(error));
+  }
+  if (created)
+    try {
+      await cf.deleteTunnel(created);
+    } catch (error) {
+      console.warn("could not delete an unfinished tunnel", String(error));
+    }
+  try {
+    await ctx.db.prepare("UPDATE tunnels SET state = 'failed', op_id = NULL WHERE machine_id = ?1 AND op_id = ?2").bind(machine.id, opId).run();
+  } catch (error) {
+    console.warn("could not release the tunnel row", String(error));
+  }
+  return json({ error: "cloudflare-failed" }, 502);
 }
 async function pair(request, body, db, host, nowMs) {
   let publicKeyText = request.headers.get("x-portico-public-key"), publicKey = parsePublicKey(publicKeyText), fields = parseJsonObject(body);
@@ -405,7 +588,9 @@ async function pair(request, body, db, host, nowMs) {
 }
 async function hello(request, body, db, host, nowMs) {
   let machine = await authenticateMachine(request, body, db, host, nowMs, { allowPending: !0 });
-  return machine instanceof Response ? machine : (machine.status === "active" && await db.prepare("UPDATE machines SET last_seen_at = ?2 WHERE id = ?1").bind(machine.id, Math.floor(nowMs / 1e3)).run(), json({ machineId: machine.id, name: machine.name, status: machine.status }));
+  if (machine instanceof Response) return machine;
+  let tunnelId = null;
+  return machine.status === "active" && (await db.prepare("UPDATE machines SET last_seen_at = ?2 WHERE id = ?1").bind(machine.id, Math.floor(nowMs / 1e3)).run(), tunnelId = (await db.prepare("SELECT tunnel_id FROM tunnels WHERE machine_id = ?1 AND state = 'ready'").bind(machine.id).first())?.tunnel_id ?? null), json({ machineId: machine.id, name: machine.name, status: machine.status, tunnelId });
 }
 async function authenticateMachine(request, body, db, host, nowMs, options = {}) {
   let id = request.headers.get("x-portico-machine") ?? "";
@@ -432,7 +617,16 @@ async function authenticateMachine(request, body, db, host, nowMs, options = {})
 async function handle(request, env, deps) {
   let url = new URL(request.url), nowMs = deps.nowMs ?? Date.now();
   if (!env.PORTICO_HOSTNAME || url.hostname !== env.PORTICO_HOSTNAME || url.protocol !== "https:") return forbidden();
-  if (url.pathname.startsWith("/agent/")) return handleAgent(request, env.DB, env.PORTICO_HOSTNAME, nowMs);
+  let ctx = {
+    db: env.DB,
+    host: env.PORTICO_HOSTNAME,
+    nowMs,
+    // Without the install's ID tunnels could not be told apart from anyone else's, so
+    // none are made.
+    cloudflare: env.CF_API_TOKEN && env.CF_ACCOUNT_ID && env.PORTICO_INSTALL_ID ? cloudflareClient(env.CF_API_TOKEN, env.CF_ACCOUNT_ID, deps.cloudflareFetch) : null,
+    installId: env.PORTICO_INSTALL_ID ?? ""
+  };
+  if (url.pathname.startsWith("/agent/")) return handleAgent(request, ctx);
   let result = await verifyAccessToken(
     request.headers.get("cf-access-jwt-assertion"),
     { teamDomain: env.ACCESS_TEAM_DOMAIN, audience: env.ACCESS_AUD },
@@ -451,12 +645,12 @@ async function handle(request, env, deps) {
   }
   let path = url.pathname;
   if (read)
-    return path === "/api/me" ? json({ email: result.identity.email, version: env.PORTICO_VERSION, apiTokenReady: !!env.CF_API_TOKEN }) : path === "/api/machines" ? listMachines(env.DB) : path === "/" || path === "/index.html" ? respond(deps.dashboardHtml, 200, "text/html; charset=utf-8") : json({ error: "not-found" }, 404);
+    return path === "/api/me" ? json({ email: result.identity.email, version: env.PORTICO_VERSION, apiTokenReady: ctx.cloudflare !== null }) : path === "/api/machines" ? listMachines(ctx) : path === "/" || path === "/index.html" ? respond(deps.dashboardHtml, 200, "text/html; charset=utf-8") : json({ error: "not-found" }, 404);
   if (request.method === "POST" && path === "/api/pairing-codes") return createPairingCode(env.DB, nowMs);
   let approve = /^\/api\/machines\/([^/]+)\/approve$/.exec(path);
   if (request.method === "POST" && approve) return approveMachine(env.DB, approve[1], nowMs);
   let machine = /^\/api\/machines\/([^/]+)$/.exec(path);
-  return request.method === "DELETE" && machine ? removeMachine(env.DB, machine[1]) : json({ error: "not-found" }, 404);
+  return request.method === "DELETE" && machine ? removeMachine(ctx, machine[1]) : json({ error: "not-found" }, 404);
 }
 
 // src/index.ts

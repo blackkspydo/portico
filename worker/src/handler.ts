@@ -1,6 +1,7 @@
 import { verifyAccessToken, type KeyFetcher } from "./access.ts";
 import { forbidden, json, respond } from "./http.ts";
-import { approveMachine, createPairingCode, handleAgent, listMachines, removeMachine } from "./machines.ts";
+import { cloudflareClient, type Fetcher } from "./cloudflare.ts";
+import { approveMachine, createPairingCode, handleAgent, listMachines, removeMachine, type Context } from "./machines.ts";
 
 export interface Env {
   DB: D1Database;
@@ -12,12 +13,15 @@ export interface Env {
   PORTICO_INSTALL_ID?: string;
   /** Narrow Cloudflare API token. Absent when setup could not create one. */
   CF_API_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
 }
 
 export interface Deps {
   dashboardHtml: string;
   fetchKeys?: KeyFetcher;
   nowMs?: number;
+  /** Replaces calls to the Cloudflare API in tests. */
+  cloudflareFetch?: Fetcher;
 }
 
 export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {
@@ -31,7 +35,19 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
   // Machines cannot log in through a browser, so /agent/ is let past the login and
   // checks a signature on every request instead. Nothing else is ever served from here,
   // and nothing under /agent/ trusts a login.
-  if (url.pathname.startsWith("/agent/")) return handleAgent(request, env.DB, env.PORTICO_HOSTNAME, nowMs);
+  const ctx: Context = {
+    db: env.DB,
+    host: env.PORTICO_HOSTNAME,
+    nowMs,
+    // Without the install's ID tunnels could not be told apart from anyone else's, so
+    // none are made.
+    cloudflare:
+      env.CF_API_TOKEN && env.CF_ACCOUNT_ID && env.PORTICO_INSTALL_ID
+        ? cloudflareClient(env.CF_API_TOKEN, env.CF_ACCOUNT_ID, deps.cloudflareFetch)
+        : null,
+    installId: env.PORTICO_INSTALL_ID ?? "",
+  };
+  if (url.pathname.startsWith("/agent/")) return handleAgent(request, ctx);
 
   const result = await verifyAccessToken(
     request.headers.get("cf-access-jwt-assertion"),
@@ -66,9 +82,9 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
   const path = url.pathname;
   if (read) {
     if (path === "/api/me") {
-      return json({ email: result.identity.email, version: env.PORTICO_VERSION, apiTokenReady: Boolean(env.CF_API_TOKEN) });
+      return json({ email: result.identity.email, version: env.PORTICO_VERSION, apiTokenReady: ctx.cloudflare !== null });
     }
-    if (path === "/api/machines") return listMachines(env.DB);
+    if (path === "/api/machines") return listMachines(ctx);
     if (path === "/" || path === "/index.html") return respond(deps.dashboardHtml, 200, "text/html; charset=utf-8");
     return json({ error: "not-found" }, 404);
   }
@@ -77,6 +93,6 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
   const approve = /^\/api\/machines\/([^/]+)\/approve$/.exec(path);
   if (request.method === "POST" && approve) return approveMachine(env.DB, approve[1]!, nowMs);
   const machine = /^\/api\/machines\/([^/]+)$/.exec(path);
-  if (request.method === "DELETE" && machine) return removeMachine(env.DB, machine[1]!);
+  if (request.method === "DELETE" && machine) return removeMachine(ctx, machine[1]!);
   return json({ error: "not-found" }, 404);
 }

@@ -143,7 +143,11 @@ func connect(ctx context.Context, out io.Writer) (*session, error) {
 		Scopes:      setup.Scopes,
 		OpenBrowser: openBrowser,
 		Notify: func(url string) {
-			fmt.Fprintf(out, "Opening Cloudflare in your browser to ask for permission.\nIf it does not open, visit:\n\n  %s\n\n", url)
+			fmt.Fprint(out, "Opening Cloudflare in your browser to ask for permission.\n\n"+
+				"  On that page, switch on \"Account API Tokens Write\" under \"Sensitive scopes\".\n"+
+				"  Cloudflare leaves it off. Portico uses it to create, and later remove, the one\n"+
+				"  limited token your dashboard keeps. Without it the dashboard cannot manage tunnels.\n\n")
+			fmt.Fprintf(out, "If the browser does not open, visit:\n\n  %s\n\n", url)
 		},
 	}
 	loginCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
@@ -285,10 +289,16 @@ func runUninstall(ctx context.Context, args []string) error {
 	if err := setup.NewInstaller(sess.client, out).Uninstall(ctx, statePath, *purge); err != nil {
 		return err
 	}
-	if *purge && before != nil && before.Hostname != "" {
+	if *purge && before != nil {
 		// The machine list went with the database, so this computer's key means nothing now.
 		if path, err := resolveIdentity(*identityPath); err == nil {
-			setup.ForgetThisMachine(path, before.Hostname)
+			if before.Hostname != "" {
+				setup.ForgetThisMachine(path, before.Hostname)
+			} else if id, _ := agent.LoadIdentity(path); id != nil {
+				// The dashboard was removed in an earlier run, so its address is no
+				// longer on record to compare this computer's key against.
+				fmt.Fprintf(out, "This computer still has a machine key for %s. If that was this install, run `portico agent forget`.\n", id.URL)
+			}
 		}
 	}
 	fmt.Fprintln(out, "Done.")

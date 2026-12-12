@@ -51,14 +51,16 @@ func (in *Installer) AddThisMachine(ctx context.Context, state *State, identityP
 		}
 		return fmt.Errorf("this computer is already a machine of %s. Run `portico agent forget` first if it should join this dashboard instead", id.URL)
 	}
-	fresh := id.MachineID == ""
-	if fresh {
-		buf := make([]byte, 8)
-		if _, err := rand.Read(buf); err != nil {
-			return err
-		}
-		id.MachineID = hex.EncodeToString(buf)
+	// Used only if the key is not listed yet. It is written to the identity file after
+	// the dashboard's database has confirmed it, never before: a machine ID on disk
+	// means "paired", and `portico agent pair` refuses to run over it. Always a new one:
+	// an ID this machine held before it was removed may still have a tunnel waiting to
+	// be deleted under it.
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return err
 	}
+	candidate := hex.EncodeToString(buf)
 	publicKey, err := id.PublicKey()
 	if err != nil {
 		return err
@@ -78,7 +80,7 @@ func (in *Installer) AddThisMachine(ctx context.Context, state *State, identityP
 	rows, err := in.CF.SelectD1(ctx, state.AccountID, state.D1DatabaseID,
 		"INSERT INTO machines (id, name, public_key, fingerprint, status, created_at, approved_at) VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?5) "+
 			"ON CONFLICT(public_key) DO UPDATE SET status = 'active', approved_at = COALESCE(approved_at, ?5) RETURNING id, name",
-		id.MachineID, id.Name, publicKey, fingerprint, now)
+		candidate, id.Name, publicKey, fingerprint, now)
 	if err != nil {
 		return err
 	}
@@ -108,5 +110,7 @@ func (in *Installer) AddThisMachine(ctx context.Context, state *State, identityP
 func ForgetThisMachine(identityPath, hostname string) {
 	if id, err := agent.LoadIdentity(identityPath); err == nil && id != nil && id.URL == "https://"+hostname {
 		_ = agent.RemoveIdentity(identityPath)
+		// The tunnel went with the database too, so its secret is of no use.
+		_ = agent.RemoveTunnelFiles(agent.TunnelFilesFor(identityPath))
 	}
 }

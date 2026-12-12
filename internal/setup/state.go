@@ -31,10 +31,13 @@ type State struct {
 	AccessAppID    string `json:"access_app_id,omitempty"`
 	AccessAudience string `json:"access_audience,omitempty"`
 	// The agent path is exempt from the login: machines sign their requests instead.
-	AgentPolicyID  string `json:"agent_policy_id,omitempty"`
-	AgentAppID     string `json:"agent_app_id,omitempty"`
-	WorkerName     string `json:"worker_name,omitempty"`
-	WorkerDomainID string `json:"worker_domain_id,omitempty"`
+	AgentPolicyID string `json:"agent_policy_id,omitempty"`
+	AgentAppID    string `json:"agent_app_id,omitempty"`
+	// The rule that caps how fast strangers may call the agent path.
+	RateLimitRulesetID string `json:"rate_limit_ruleset_id,omitempty"`
+	RateLimitRuleID    string `json:"rate_limit_rule_id,omitempty"`
+	WorkerName         string `json:"worker_name,omitempty"`
+	WorkerDomainID     string `json:"worker_domain_id,omitempty"`
 	// APITokenID identifies the Worker's Cloudflare API token. The token's value is
 	// never written here; only the Worker holds it.
 	APITokenID string `json:"api_token_id,omitempty"`

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ const agentUsage = `Commands for a machine you want to reach through Portico.
 
 Usage:
   portico agent pair --url <dashboard address>   Add this machine to your dashboard
+  portico agent run                              Connect this machine and keep it connected
   portico agent status                           Show whether this machine is approved
   portico agent forget                           Delete this machine's key from this computer
 `
@@ -30,6 +32,8 @@ func runAgent(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "pair":
 		return runAgentPair(ctx, args[1:], os.Stdin, os.Stdout)
+	case "run":
+		return runAgentRun(ctx, args[1:], os.Stdout)
 	case "status":
 		return runAgentStatus(ctx, args[1:], os.Stdout)
 	case "forget":
@@ -191,6 +195,114 @@ func waitForApproval(ctx context.Context, client *agent.Client, limit, every tim
 	}
 }
 
+func runAgentRun(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("agent run", flag.ContinueOnError)
+	identityPath := identityFlag(fs)
+	cloudflared := fs.String("cloudflared", "", "path of the cloudflared program (default: found on your PATH)")
+	checkEvery := fs.Duration("check-every", 5*time.Minute, "how often to ask the dashboard whether this machine is still wanted")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	path, err := resolveIdentity(*identityPath)
+	if err != nil {
+		return err
+	}
+	id, err := agent.LoadIdentity(path)
+	if err != nil {
+		return err
+	}
+	if id == nil || id.MachineID == "" {
+		return errors.New("this machine is not paired. Run `portico agent pair --url <dashboard address>` first")
+	}
+	binary := *cloudflared
+	if binary == "" {
+		if binary, err = exec.LookPath("cloudflared"); err != nil {
+			return errors.New("cloudflared is not installed. Install it from https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/ and run this again, or pass its location with --cloudflared")
+		}
+	}
+
+	if *checkEvery < 10*time.Second {
+		return errors.New("--check-every must be at least 10s")
+	}
+
+	client := agent.NewClient(id)
+	files := agent.TunnelFilesFor(path)
+	creds, err := agent.EnsureTunnel(ctx, client, files)
+	if err != nil {
+		return err
+	}
+	// Set by the periodic check when it finds a reason to stop for good.
+	var final error
+	fmt.Fprintf(out, "Tunnel %s is ready. Connecting %q to Cloudflare… (Ctrl-C to stop)\n", creds.TunnelID, id.Name)
+
+	supervisor := agent.Supervisor{
+		Start: func(parent context.Context) error {
+			// cloudflared does not notice when its tunnel is deleted: it idles, connected
+			// to nothing. So the dashboard is asked now and then, and cloudflared is
+			// stopped when this machine was removed or given a different tunnel.
+			ctx, stop := context.WithCancel(parent)
+			checked := make(chan error, 1)
+			go func() {
+				ticker := time.NewTicker(*checkEvery)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						checked <- nil
+						return
+					case <-ticker.C:
+						if err := agent.CheckTunnel(ctx, client, creds.TunnelID); agent.Final(err) {
+							stop()
+							checked <- err
+							return
+						}
+					}
+				}
+			}()
+			// The check is finished before this returns, so it never overlaps the
+			// decision about what to do next.
+			defer func() {
+				stop()
+				if err := <-checked; err != nil {
+					final = err
+				}
+			}()
+			cmd := exec.CommandContext(ctx, binary, "tunnel", "--no-autoupdate", "--config", files.Config, "run")
+			cmd.Stdout, cmd.Stderr = out, out
+			// Ask it to close its connections cleanly; kill it only if it will not.
+			cmd.Cancel = func() error {
+				if err := cmd.Process.Signal(os.Interrupt); err != nil {
+					return cmd.Process.Kill()
+				}
+				return nil
+			}
+			cmd.WaitDelay = 10 * time.Second
+			return cmd.Run()
+		},
+		// A check, not a repair: a tunnel that was replaced under a running agent means
+		// something is wrong, and making yet another one would only fight over it.
+		StillWanted: func(ctx context.Context) error {
+			if final != nil {
+				return final
+			}
+			return agent.CheckTunnel(ctx, client, creds.TunnelID)
+		},
+		Log: func(format string, args ...any) { fmt.Fprintf(out, "portico: "+format+"\n", args...) },
+		Sleep: func(ctx context.Context, d time.Duration) error {
+			timer := time.NewTimer(d)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timer.C:
+				return nil
+			}
+		},
+		Now: time.Now,
+	}
+	return supervisor.Run(ctx)
+}
+
 func runAgentStatus(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("agent status", flag.ContinueOnError)
 	identityPath := identityFlag(fs)
@@ -245,6 +357,10 @@ func runAgentForget(args []string, out io.Writer) error {
 		return nil
 	}
 	if err := agent.RemoveIdentity(path); err != nil {
+		return err
+	}
+	// The tunnel's secret belongs to the identity that is now gone.
+	if err := agent.RemoveTunnelFiles(agent.TunnelFilesFor(path)); err != nil {
 		return err
 	}
 	if id.MachineID != "" {

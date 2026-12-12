@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 )
 
 type User struct {
@@ -428,4 +429,97 @@ func (c *Client) GetAccountToken(ctx context.Context, accountID, tokenID string)
 
 func (c *Client) DeleteAccountToken(ctx context.Context, accountID, tokenID string) error {
 	return c.call(ctx, http.MethodDelete, "/accounts/"+seg(accountID)+"/tokens/"+seg(tokenID), nil, nil)
+}
+
+// --- Rulesets ---
+
+type RateLimit struct {
+	Characteristics   []string `json:"characteristics"`
+	Period            int      `json:"period"`
+	RequestsPerPeriod int      `json:"requests_per_period"`
+	MitigationTimeout int      `json:"mitigation_timeout"`
+}
+
+type Rule struct {
+	ID          string     `json:"id,omitempty"`
+	Ref         string     `json:"ref,omitempty"`
+	Description string     `json:"description"`
+	Expression  string     `json:"expression"`
+	Action      string     `json:"action"`
+	Enabled     bool       `json:"enabled"`
+	RateLimit   *RateLimit `json:"ratelimit,omitempty"`
+}
+
+type Ruleset struct {
+	ID    string `json:"id"`
+	Rules []Rule `json:"rules"`
+}
+
+func entrypoint(zoneID, phase string) string {
+	return "/zones/" + seg(zoneID) + "/rulesets/phases/" + seg(phase) + "/entrypoint"
+}
+
+// ZoneEntrypoint returns the zone's rules for one phase. A zone that has never had a
+// rule in that phase answers 404.
+func (c *Client) ZoneEntrypoint(ctx context.Context, zoneID, phase string) (Ruleset, error) {
+	var out Ruleset
+	return out, c.call(ctx, http.MethodGet, entrypoint(zoneID, phase), nil, &out)
+}
+
+// CreateZoneEntrypoint makes the phase's rule list with one rule in it. Only for a zone
+// where ZoneEntrypoint answered 404: it would replace an existing list.
+func (c *Client) CreateZoneEntrypoint(ctx context.Context, zoneID, phase string, rule Rule) (Ruleset, error) {
+	var out Ruleset
+	return out, c.call(ctx, http.MethodPut, entrypoint(zoneID, phase), map[string]any{"rules": []Rule{rule}}, &out)
+}
+
+// AddRule appends a rule to an existing list, leaving the others as they are.
+func (c *Client) AddRule(ctx context.Context, zoneID, rulesetID string, rule Rule) (Ruleset, error) {
+	var out Ruleset
+	return out, c.call(ctx, http.MethodPost, "/zones/"+seg(zoneID)+"/rulesets/"+seg(rulesetID)+"/rules", rule, &out)
+}
+
+func (c *Client) UpdateRule(ctx context.Context, zoneID, rulesetID, ruleID string, rule Rule) error {
+	rule.ID = ""
+	return c.call(ctx, http.MethodPatch, "/zones/"+seg(zoneID)+"/rulesets/"+seg(rulesetID)+"/rules/"+seg(ruleID), rule, nil)
+}
+
+func (c *Client) DeleteRule(ctx context.Context, zoneID, rulesetID, ruleID string) error {
+	return c.call(ctx, http.MethodDelete, "/zones/"+seg(zoneID)+"/rulesets/"+seg(rulesetID)+"/rules/"+seg(ruleID), nil, nil)
+}
+
+// --- Tunnels ---
+
+type Tunnel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Tunnels lists the account's live tunnels whose name starts with prefix.
+func (c *Client) Tunnels(ctx context.Context, accountID, prefix string) ([]Tunnel, error) {
+	const perPage = 1000
+	var out []Tunnel
+	// The limit only guards against a loop; one page already holds a thousand tunnels.
+	for page := 1; page <= 50; page++ {
+		var batch []Tunnel
+		path := fmt.Sprintf("/accounts/%s/cfd_tunnel?is_deleted=false&per_page=%d&page=%d&include_prefix=%s", seg(accountID), perPage, page, url.QueryEscape(prefix))
+		if err := c.call(ctx, http.MethodGet, path, nil, &batch); err != nil {
+			return nil, err
+		}
+		out = append(out, batch...)
+		if len(batch) < perPage {
+			return out, nil
+		}
+	}
+	return nil, errors.New("too many tunnels to list")
+}
+
+// DeleteTunnel cuts a tunnel's connections, then deletes it. Cloudflare refuses to
+// delete a tunnel that is still connected.
+func (c *Client) DeleteTunnel(ctx context.Context, accountID, tunnelID string) error {
+	path := "/accounts/" + seg(accountID) + "/cfd_tunnel/" + seg(tunnelID)
+	if err := c.call(ctx, http.MethodDelete, path+"/connections", nil, nil); err != nil && !IsStatus(err, http.StatusNotFound) {
+		return err
+	}
+	return c.call(ctx, http.MethodDelete, path, nil, nil)
 }

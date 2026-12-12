@@ -1,6 +1,28 @@
 import { CLOCK_SKEW_SECONDS, hasFreshTimestamp, hasSigningHeaders, parsePublicKey, verifySignedRequest } from "./agentauth.ts";
+import type { Cloudflare } from "./cloudflare.ts";
 import { bytesToBase64Url, fingerprint, randomHex, sha256Hex } from "./encoding.ts";
 import { json, parseJsonObject, readBody } from "./http.ts";
+
+/** What every machine endpoint needs to do its work. */
+export interface Context {
+  db: D1Database;
+  /** The dashboard's hostname, which signatures are bound to. */
+  host: string;
+  nowMs: number;
+  /** Null when setup could not give the dashboard its Cloudflare token. */
+  cloudflare: Cloudflare | null;
+  /**
+   * This install's random ID. Tunnels are named after it, so a tunnel carrying the name
+   * is this install's and nobody else's.
+   */
+  installId: string;
+}
+
+const tunnelPrefix = (ctx: Context) => `portico-${ctx.installId}-`;
+const tunnelName = (ctx: Context, machineId: string) => tunnelPrefix(ctx) + machineId;
+
+/** How long a request may hold a machine's tunnel row before another may take over. */
+const TUNNEL_WORK_SECONDS = 60;
 
 export const PAIRING_CODE_TTL_SECONDS = 600;
 /** Unused codes that may exist at once. Each one is a chance for a stranger to ask to join. */
@@ -40,12 +62,35 @@ const hashCode = (code: string) => sha256Hex(`portico-pairing-code-v1:${code}`);
 
 // --- Owner endpoints. The caller has already passed the login and owner checks. ---
 
-export async function listMachines(db: D1Database): Promise<Response> {
-  const { results } = await db
-    .prepare("SELECT id, name, fingerprint, status, created_at, approved_at, last_seen_at FROM machines ORDER BY created_at")
-    .all<MachineRow>();
+export async function listMachines(ctx: Context): Promise<Response> {
+  // Finish deleting the tunnels of removed machines, if any are still waiting.
+  const cleanupPending = await cleanUpTunnels(ctx);
+  const { results } = await ctx.db
+    .prepare(
+      "SELECT m.id, m.name, m.fingerprint, m.status, m.created_at, m.approved_at, m.last_seen_at, t.tunnel_id " +
+        "FROM machines m LEFT JOIN tunnels t ON t.machine_id = m.id AND t.state = 'ready' ORDER BY m.created_at",
+    )
+    .all<MachineRow & { tunnel_id: string | null }>();
+  // Whether each machine's tunnel is connected is Cloudflare's to say. If it cannot be
+  // asked, the list is still shown, with the connection marked unknown.
+  let statuses: Map<string, string> | null = null;
+  if (ctx.cloudflare && results.some((row) => row.tunnel_id)) {
+    try {
+      statuses = await ctx.cloudflare.tunnelStatuses(tunnelPrefix(ctx));
+    } catch (error) {
+      console.warn("tunnel status unavailable", String(error));
+    }
+  }
+  const connection = (tunnelId: string | null) => {
+    if (!tunnelId) return "none";
+    if (!statuses) return "unknown";
+    const status = statuses.get(tunnelId);
+    return status === "healthy" || status === "degraded" ? "online" : "offline";
+  };
   return json({
+    cleanupPending,
     machines: results.map((row) => ({
+      connection: connection(row.tunnel_id),
       id: row.id,
       name: row.name,
       fingerprint: row.fingerprint,
@@ -85,13 +130,53 @@ export async function approveMachine(db: D1Database, id: string, nowMs: number):
   return exists ? json({ ok: true }) : json({ error: "not-found" }, 404);
 }
 
-export async function removeMachine(db: D1Database, id: string): Promise<Response> {
+export async function removeMachine(ctx: Context, id: string): Promise<Response> {
   if (!MACHINE_ID.test(id)) return json({ error: "not-found" }, 404);
-  const [removed] = await db.batch([
-    db.prepare("DELETE FROM machines WHERE id = ?1").bind(id),
-    db.prepare("DELETE FROM agent_nonces WHERE machine_id = ?1").bind(id),
+  // One step takes the machine off the list and marks its tunnel for deletion. From
+  // here on its signature is refused, and a tunnel request of its that is still in
+  // flight can no longer finish. The tunnel row stays until Cloudflare has confirmed
+  // the tunnel is gone, so a failed deletion is retried instead of forgotten.
+  const [removed] = await ctx.db.batch([
+    ctx.db.prepare("DELETE FROM machines WHERE id = ?1").bind(id),
+    ctx.db.prepare("DELETE FROM agent_nonces WHERE machine_id = ?1").bind(id),
+    ctx.db.prepare("UPDATE tunnels SET state = 'removing', op_id = NULL WHERE machine_id = ?1").bind(id),
   ]);
-  return removed!.meta.changes === 1 ? json({ ok: true }) : json({ error: "not-found" }, 404);
+  if (removed!.meta.changes !== 1) return json({ error: "not-found" }, 404);
+  return json({ ok: true, cleanupPending: await cleanUpTunnels(ctx) });
+}
+
+/**
+ * Deletes the tunnels of removed machines. Returns how many are still waiting, which is
+ * what the dashboard warns the owner about.
+ */
+export async function cleanUpTunnels(ctx: Context): Promise<number> {
+  const { results } = await ctx.db
+    .prepare("SELECT machine_id, tunnel_id, started_at FROM tunnels WHERE state = 'removing'")
+    .all<{ machine_id: string; tunnel_id: string | null; started_at: number }>();
+  if (results.length === 0 || !ctx.cloudflare) return results.length;
+  const now = Math.floor(ctx.nowMs / 1000);
+  let pending = 0;
+  for (const row of results) {
+    try {
+      if (row.tunnel_id) await ctx.cloudflare.deleteTunnel(row.tunnel_id);
+      // A request that was creating a tunnel when the machine was removed may have
+      // left one behind under the machine's name.
+      const stray = await ctx.cloudflare.findTunnel(tunnelName(ctx, row.machine_id));
+      if (stray) await ctx.cloudflare.deleteTunnel(stray);
+      // Such a request may also not have reached Cloudflare yet. The record is kept
+      // until any request that started before the removal must have ended, and the
+      // name is looked up again then.
+      if (row.started_at > now - 2 * TUNNEL_WORK_SECONDS) {
+        pending++;
+        continue;
+      }
+      await ctx.db.prepare("DELETE FROM tunnels WHERE machine_id = ?1 AND state = 'removing'").bind(row.machine_id).run();
+    } catch (error) {
+      console.warn("tunnel not removed yet", String(error));
+      pending++;
+    }
+  }
+  return pending;
 }
 
 // --- Agent endpoints. Reached without a login; every one authenticates by signature. ---
@@ -99,13 +184,121 @@ export async function removeMachine(db: D1Database, id: string): Promise<Respons
 const unauthorized = () => json({ error: "unauthorized" }, 401);
 const clockError = (nowMs: number) => json({ error: "clock", now: Math.floor(nowMs / 1000) }, 401);
 
-export async function handleAgent(request: Request, db: D1Database, host: string, nowMs: number): Promise<Response> {
+export async function handleAgent(request: Request, ctx: Context): Promise<Response> {
   const path = new URL(request.url).pathname;
-  if (path !== "/agent/pair" && path !== "/agent/hello") return json({ error: "not-found" }, 404);
+  if (path !== "/agent/pair" && path !== "/agent/hello" && path !== "/agent/tunnel") return json({ error: "not-found" }, 404);
   if (request.method !== "POST") return json({ error: "method-not-allowed" }, 405);
   const body = await readBody(request);
   if (!body) return json({ error: "too-large" }, 413);
-  return path === "/agent/pair" ? pair(request, body, db, host, nowMs) : hello(request, body, db, host, nowMs);
+  const { db, host, nowMs } = ctx;
+  if (path === "/agent/pair") return pair(request, body, db, host, nowMs);
+  if (path === "/agent/hello") return hello(request, body, db, host, nowMs);
+  return tunnel(request, body, ctx);
+}
+
+/**
+ * An approved machine asks for its tunnel. The machine makes up the tunnel's secret and
+ * keeps it; the dashboard passes it to Cloudflare once and remembers only a hash.
+ *
+ * Asking again with the same secret returns the same tunnel. Asking with a new one means
+ * the machine lost the old secret, so the old tunnel is replaced. Machines call this
+ * only when they start; routine check-ins use /agent/hello and send no secret.
+ */
+async function tunnel(request: Request, body: Uint8Array, ctx: Context): Promise<Response> {
+  const machine = await authenticateMachine(request, body, ctx.db, ctx.host, ctx.nowMs);
+  if (machine instanceof Response) return machine;
+  const cf = ctx.cloudflare;
+  if (!cf) return json({ error: "no-api-access" }, 503);
+
+  const secret = parseJsonObject(body)?.tunnelSecret;
+  if (typeof secret !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(secret)) return json({ error: "bad-request" }, 400);
+  const secretHash = await sha256Hex(`portico-tunnel-secret-v1:${secret}`);
+  const answer = (tunnelId: string, status: number) => json({ tunnelId, accountTag: cf.accountId }, status);
+  const now = Math.floor(ctx.nowMs / 1000);
+
+  let row: { tunnel_id: string | null; secret_hash: string; state: string } | null;
+  try {
+    row = await ctx.db.prepare("SELECT tunnel_id, secret_hash, state FROM tunnels WHERE machine_id = ?1").bind(machine.id).first();
+    // The recorded tunnel is only as good as Cloudflare says: one deleted by hand has
+    // to be made again, not handed out for ever.
+    if (row?.state === "ready" && row.tunnel_id && row.secret_hash === secretHash && (await cf.tunnelExists(row.tunnel_id))) {
+      await ctx.db.prepare("UPDATE machines SET last_seen_at = ?2 WHERE id = ?1").bind(machine.id, now).run();
+      return answer(row.tunnel_id, 200);
+    }
+  } catch (error) {
+    console.warn("tunnel request failed", String(error));
+    return json({ error: "cloudflare-failed" }, 502);
+  }
+
+  // Take the machine's row before touching Cloudflare. Only one request can hold it, so
+  // two requests can never delete each other's work, and the row is refused once the
+  // machine has been removed. A holder that died is replaced after a minute.
+  const opId = randomHex(8);
+  const claimed = await ctx.db
+    .prepare(
+      "INSERT INTO tunnels (machine_id, tunnel_id, secret_hash, state, op_id, started_at) " +
+        "SELECT ?1, NULL, ?2, 'creating', ?3, ?4 WHERE EXISTS (SELECT 1 FROM machines WHERE id = ?1 AND status = 'active') " +
+        "ON CONFLICT(machine_id) DO UPDATE SET secret_hash = excluded.secret_hash, state = 'creating', op_id = excluded.op_id, started_at = excluded.started_at " +
+        "WHERE tunnels.state IN ('ready', 'failed') OR (tunnels.state = 'creating' AND tunnels.started_at <= ?4 - ?5)",
+    )
+    .bind(machine.id, secretHash, opId, now, TUNNEL_WORK_SECONDS)
+    .run();
+  if (claimed.meta.changes !== 1) return json({ error: "try-again" }, 409);
+
+  const name = tunnelName(ctx, machine.id);
+  // A slow request can lose the row to a newer one. It checks before every step that
+  // would destroy or make something, so it cannot undo the newer request's work.
+  const stillMine = async () =>
+    (
+      await ctx.db
+        .prepare("UPDATE tunnels SET tunnel_id = NULL WHERE machine_id = ?1 AND op_id = ?2 AND state = 'creating'")
+        .bind(machine.id, opId)
+        .run()
+    ).meta.changes === 1;
+  let created: string | null = null;
+  try {
+    // Everything under this machine's name is its own and is replaced: the previous
+    // tunnel, and anything an earlier request left half made.
+    if (row?.tunnel_id) await cf.deleteTunnel(row.tunnel_id);
+    if (!(await stillMine())) return json({ error: "try-again" }, 409);
+    const stray = await cf.findTunnel(name);
+    if (stray) {
+      if (!(await stillMine())) return json({ error: "try-again" }, 409);
+      await cf.deleteTunnel(stray);
+    }
+    if (!(await stillMine())) return json({ error: "try-again" }, 409);
+
+    created = await cf.createTunnel(name, secret);
+    // Recorded only if this request still holds the row and the machine is still
+    // approved. Otherwise the tunnel just made must not survive.
+    const finished = await ctx.db
+      .prepare(
+        "UPDATE tunnels SET tunnel_id = ?3, state = 'ready', op_id = NULL WHERE machine_id = ?1 AND op_id = ?2 AND state = 'creating' " +
+          "AND EXISTS (SELECT 1 FROM machines WHERE id = ?1 AND status = 'active')",
+      )
+      .bind(machine.id, opId, created)
+      .run();
+    if (finished.meta.changes === 1) {
+      await ctx.db.prepare("UPDATE machines SET last_seen_at = ?2 WHERE id = ?1").bind(machine.id, now).run();
+      return answer(created, 201);
+    }
+  } catch (error) {
+    console.warn("tunnel request failed", String(error));
+  }
+  // Not finished. Undo what can be undone; whatever cannot is found by name next time.
+  if (created) {
+    try {
+      await cf.deleteTunnel(created);
+    } catch (error) {
+      console.warn("could not delete an unfinished tunnel", String(error));
+    }
+  }
+  try {
+    await ctx.db.prepare("UPDATE tunnels SET state = 'failed', op_id = NULL WHERE machine_id = ?1 AND op_id = ?2").bind(machine.id, opId).run();
+  } catch (error) {
+    console.warn("could not release the tunnel row", String(error));
+  }
+  return json({ error: "cloudflare-failed" }, 502);
 }
 
 /**
@@ -166,10 +359,15 @@ async function pair(request: Request, body: Uint8Array, db: D1Database, host: st
 async function hello(request: Request, body: Uint8Array, db: D1Database, host: string, nowMs: number): Promise<Response> {
   const machine = await authenticateMachine(request, body, db, host, nowMs, { allowPending: true });
   if (machine instanceof Response) return machine;
+  let tunnelId: string | null = null;
   if (machine.status === "active") {
     await db.prepare("UPDATE machines SET last_seen_at = ?2 WHERE id = ?1").bind(machine.id, Math.floor(nowMs / 1000)).run();
+    // Lets a running machine see that its tunnel is still the one on record, without
+    // sending the tunnel's secret again.
+    const row = await db.prepare("SELECT tunnel_id FROM tunnels WHERE machine_id = ?1 AND state = 'ready'").bind(machine.id).first<{ tunnel_id: string }>();
+    tunnelId = row?.tunnel_id ?? null;
   }
-  return json({ machineId: machine.id, name: machine.name, status: machine.status });
+  return json({ machineId: machine.id, name: machine.name, status: machine.status, tunnelId });
 }
 
 /**

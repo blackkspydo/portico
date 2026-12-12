@@ -55,12 +55,14 @@
       <p class="muted">The code works once and stops working at <span id="expires"></span>. The machine then appears below for you to approve.</p>
     </div>
     <p id="error" class="warn" hidden></p>
+    <p id="cleanup" class="warn small" hidden></p>
     <div id="machines"><p class="muted">Loading…</p></div>
   </div>
 </main>
 <script>
   (() => {
     const $ = (id) => document.getElementById(id);
+    let apiReady = true;
     const set = (id, text, cls) => { const el = $(id); el.textContent = text; if (cls) el.className = cls; };
     const el = (tag, text, cls) => { const node = document.createElement(tag); if (text) node.textContent = text; if (cls) node.className = cls; return node; };
 
@@ -69,7 +71,12 @@
       // Marks the request as coming from this page; the server refuses changes without it.
       if (method !== "GET") headers["x-portico-request"] = "1";
       const res = await fetch(path, { method, headers });
-      if (!res.ok) throw new Error(res.status === 403 ? "Your login has expired. Refresh the page." : "Request failed (" + res.status + ").");
+      if (!res.ok) {
+        const reasons = {
+          403: "Your login has expired. Refresh the page.",
+        };
+        throw new Error(reasons[res.status] || "Request failed (" + res.status + ").");
+      }
       return res.json();
     }
     function fail(error) { const box = $("error"); box.textContent = error.message; box.hidden = false; }
@@ -104,7 +111,17 @@
         const pending = machine.status === "pending";
         about.append(el("div", pending
           ? "Waiting for your approval. Check that the machine shows the same fingerprint: " + machine.fingerprint
-          : "Fingerprint " + machine.fingerprint + " · last seen " + ago(machine.lastSeenAt), pending ? "warn small" : "muted small"));
+          : "Fingerprint " + machine.fingerprint + " · last check-in " + ago(machine.lastSeenAt), pending ? "warn small" : "muted small"));
+        if (!pending) {
+          const states = {
+            online: ["Online", "ok small"],
+            offline: ["Offline. Run `portico agent run` on the machine.", "warn small"],
+            none: ["Not connected yet. Run `portico agent run` on the machine.", "muted small"],
+            unknown: ["Connection unknown: Cloudflare could not be asked.", "muted small"],
+          };
+          const [text, cls] = states[machine.connection] || states.unknown;
+          about.append(el("div", text, cls));
+        }
         const actions = el("div", "", "actions");
         if (pending) actions.append(button("Approve", () => api("POST", "/api/machines/" + machine.id + "/approve")));
         actions.append(button(pending ? "Reject" : "Remove", async () => {
@@ -115,7 +132,16 @@
       }
     }
 
-    async function loadMachines() { render((await api("GET", "/api/machines")).machines); }
+    async function loadMachines() {
+      const list = await api("GET", "/api/machines");
+      render(list.machines);
+      const note = $("cleanup");
+      note.hidden = !list.cleanupPending;
+      note.textContent = !list.cleanupPending ? ""
+        : apiReady
+          ? "A removed machine can no longer talk to this dashboard, but its tunnel has not been confirmed deleted yet. Until it is, the tunnel may still be connected. This page keeps trying."
+          : "A removed machine's tunnel is still active, and this dashboard has no Cloudflare access to delete it. Run `portico init` again on the computer that set Portico up, or delete the tunnel in the Cloudflare dashboard.";
+    }
 
     $("add").addEventListener("click", async () => {
       $("add").disabled = true;
@@ -135,13 +161,14 @@
         const me = await api("GET", "/api/me");
         set("email", me.email);
         set("version", me.version);
+        apiReady = me.apiTokenReady;
         set("token", me.apiTokenReady ? "Ready" : "Not set up", me.apiTokenReady ? "ok" : "warn");
         await loadMachines();
       } catch (error) {
         set("email", "Could not load. Refresh the page.", "warn");
       }
       // Keeps the list current while a machine is being added or approved.
-      setInterval(() => { if (!document.hidden) loadMachines().catch(() => {}); }, 5000);
+      setInterval(() => { if (!document.hidden) loadMachines().catch(() => {}); }, 10000);
     })();
   })();
 </script>

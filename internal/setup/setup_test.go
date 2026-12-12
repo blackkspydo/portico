@@ -33,6 +33,10 @@ type fakeCloudflare struct {
 	tokens      map[string][]any // id -> policies
 	secrets     map[string]string
 	machines    map[string]map[string]any // public key -> row
+	rules       []map[string]any          // nil until the zone has a rate limiting rule list
+	denyRules   bool
+	tunnels     map[string]string // id -> name
+	denyTunnels bool
 	tokenSeq    int
 	dnsRecords  []string // hostnames with a record
 	apps        map[string]map[string]any
@@ -48,7 +52,7 @@ func newFake() *fakeCloudflare {
 	return &fakeCloudflare{
 		apps: map[string]map[string]any{}, policies: map[string]map[string]any{},
 		databases: map[string]string{}, workers: map[string]map[string]any{}, domains: map[string]string{},
-		tokens: map[string][]any{}, secrets: map[string]string{}, machines: map[string]map[string]any{},
+		tokens: map[string][]any{}, secrets: map[string]string{}, machines: map[string]map[string]any{}, tunnels: map[string]string{},
 	}
 }
 
@@ -81,12 +85,82 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	last := path[strings.LastIndex(path, "/")+1:]
 
 	switch {
+	case strings.HasPrefix(path, "/cfd_tunnel"):
+		switch {
+		case f.denyTunnels:
+			fail(http.StatusForbidden, "not allowed")
+		case r.Method == http.MethodGet:
+			out := []map[string]string{}
+			for id, name := range f.tunnels {
+				if strings.HasPrefix(name, r.URL.Query().Get("include_prefix")) {
+					out = append(out, map[string]string{"id": id, "name": name})
+				}
+			}
+			ok(out)
+		case strings.HasSuffix(path, "/connections"):
+			ok(nil)
+		default:
+			delete(f.tunnels, last)
+			f.changes = append(f.changes, "delete tunnel")
+			ok(nil)
+		}
 	case route == "GET /access/organizations":
 		if f.noZeroTrust {
 			fail(http.StatusNotFound, "access.api.error.not_found")
 			return
 		}
 		ok(map[string]string{"auth_domain": "team.cloudflareaccess.com"})
+	case strings.HasPrefix(path, "/zones/zone-1/rulesets"):
+		if f.denyRules {
+			fail(http.StatusForbidden, "not allowed")
+			return
+		}
+		listing := func() map[string]any { return map[string]any{"id": "rs-1", "rules": f.rules} }
+		switch {
+		case strings.HasSuffix(path, "/entrypoint") && r.Method == http.MethodGet:
+			if f.rules == nil {
+				fail(http.StatusNotFound, "no ruleset")
+				return
+			}
+			ok(listing())
+		case strings.HasSuffix(path, "/entrypoint") && r.Method == http.MethodPut:
+			f.rules = []map[string]any{}
+			for _, raw := range body["rules"].([]any) {
+				rule := raw.(map[string]any)
+				rule["id"] = f.id("rule")
+				f.rules = append(f.rules, rule)
+			}
+			f.changes = append(f.changes, "create ruleset")
+			ok(listing())
+		case path == "/zones/zone-1/rulesets/rs-1/rules" && r.Method == http.MethodPost:
+			body["id"] = f.id("rule")
+			f.rules = append(f.rules, body)
+			f.changes = append(f.changes, "add rule")
+			ok(listing())
+		default:
+			kept := []map[string]any{}
+			found := false
+			for _, rule := range f.rules {
+				switch {
+				case rule["id"] != last:
+					kept = append(kept, rule)
+				case r.Method == http.MethodPatch:
+					found = true
+					body["id"] = last
+					kept = append(kept, body)
+					f.changes = append(f.changes, "update rule")
+				default:
+					found = true
+					f.changes = append(f.changes, "delete rule")
+				}
+			}
+			if !found {
+				fail(http.StatusNotFound, "no rule")
+				return
+			}
+			f.rules = kept
+			ok(listing())
+		}
 	case route == "GET /zones/zone-1/dns_records":
 		var out []map[string]string
 		for _, name := range f.dnsRecords {
@@ -336,7 +410,7 @@ func TestInitPutsTheLoginGateUpBeforeTheAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "create database, create policy, create app, create policy, create app, upload worker, disable workers.dev, create token, set secret, attach domain"
+	want := "create database, create policy, create app, create policy, create app, create ruleset, upload worker, disable workers.dev, create token, set secret, attach domain"
 	if h.changes() != want {
 		t.Fatalf("order of changes:\n got %s\nwant %s", h.changes(), want)
 	}
@@ -387,7 +461,7 @@ func TestInitAgainUpdatesInPlace(t *testing.T) {
 	if _, err := h.installer.Init(context.Background(), h.opts); err != nil {
 		t.Fatal(err)
 	}
-	if want := "update policy, update app, update policy, update app, upload worker, disable workers.dev"; h.changes() != want {
+	if want := "update policy, update app, update policy, update app, update rule, upload worker, disable workers.dev"; h.changes() != want {
 		t.Fatalf("second run changes:\n got %s\nwant %s", h.changes(), want)
 	}
 	if len(h.fake.apps) != 2 || len(h.fake.policies) != 2 || len(h.fake.databases) != 1 || len(h.fake.domains) != 1 {
@@ -452,7 +526,7 @@ func TestAFailedInitCanBeUninstalledAndKeepsTheDatabaseByDefault(t *testing.T) {
 	if err := h.installer.Uninstall(context.Background(), h.opts.StatePath, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "delete worker, delete app, delete policy, delete app, delete policy, delete token"; h.changes() != want {
+	if want := "delete worker, delete rule, delete app, delete policy, delete app, delete policy, delete token"; h.changes() != want {
 		t.Fatalf("uninstall changes:\n got %s\nwant %s", h.changes(), want)
 	}
 	state, err := LoadState(h.opts.StatePath)
@@ -474,7 +548,7 @@ func TestAFailedInitCanBeUninstalledAndKeepsTheDatabaseByDefault(t *testing.T) {
 	if err := h.installer.Uninstall(context.Background(), h.opts.StatePath, true); err != nil {
 		t.Fatal(err)
 	}
-	if want := "detach domain, delete worker, delete app, delete policy, delete app, delete policy, delete token, delete database"; h.changes() != want {
+	if want := "detach domain, delete worker, delete rule, delete app, delete policy, delete app, delete policy, delete token, delete database"; h.changes() != want {
 		t.Fatalf("purge changes:\n got %s\nwant %s", h.changes(), want)
 	}
 	if state, _ := LoadState(h.opts.StatePath); state != nil {
@@ -839,5 +913,108 @@ func TestTheComputerRunningSetupIsAddedOnceAndApproved(t *testing.T) {
 	}
 	if got, _ := agent.LoadIdentity(path); got.URL != "https://portico.example.com" || got.MachineID != id.MachineID {
 		t.Fatalf("after moving: %+v", got)
+	}
+}
+
+func TestTheRateLimitSharesTheZoneWithOtherRulesAndIsOptional(t *testing.T) {
+	ctx := context.Background()
+
+	// A zone that already has a rule of its own: ours is added beside it, never over it.
+	h := newHarness(t)
+	h.fake.rules = []map[string]any{{"id": "theirs", "description": "the owner's own rule"}}
+	state, err := h.installer.Init(ctx, h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.fake.rules) != 2 || h.fake.rules[0]["id"] != "theirs" || !strings.Contains(h.changes(), "add rule") {
+		t.Fatalf("rules after init: %v (%s)", h.fake.rules, h.changes())
+	}
+	ours := h.fake.rules[1]
+	if ours["id"] != state.RateLimitRuleID || ours["action"] != "block" ||
+		ours["expression"] != `(http.host eq "home.example.com" and starts_with(http.request.uri.path, "/agent"))` {
+		t.Fatalf("our rule: %v", ours)
+	}
+	// A run that made the rule but never recorded it finds it again by its marker.
+	state.RateLimitRuleID, state.RateLimitRulesetID = "", ""
+	_ = SaveState(h.opts.StatePath, state)
+	if state, err = h.installer.Init(ctx, h.opts); err != nil || len(h.fake.rules) != 2 || state.RateLimitRuleID != ours["id"] {
+		t.Fatalf("after an unrecorded rule: %v, %d rules, recorded %q", err, len(h.fake.rules), state.RateLimitRuleID)
+	}
+	if err := h.installer.Uninstall(ctx, h.opts.StatePath, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.fake.rules) != 1 || h.fake.rules[0]["id"] != "theirs" {
+		t.Fatalf("uninstall should remove only our rule: %v", h.fake.rules)
+	}
+
+	// A login that may not edit rules still gets a working install.
+	h = newHarness(t)
+	h.fake.denyRules = true
+	if state, err = h.installer.Init(ctx, h.opts); err != nil || state.RateLimitRuleID != "" {
+		t.Fatalf("init without rule permission: %v, recorded %q", err, state.RateLimitRuleID)
+	}
+	if err := h.installer.Uninstall(ctx, h.opts.StatePath, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPurgingRemovesThisInstallsTunnelsAndNoOthers(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	state, err := h.installer.Init(ctx, h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := "portico-" + state.InstallID + "-"
+	h.fake.tunnels = map[string]string{
+		"t1": mine + "0123456789abcdef",
+		"t2": mine + "fedcba9876543210",
+		"t3": mine + "0123456789abcdef-staging",  // starts the same, is not a machine's tunnel
+		"t4": "portico-portico-0123456789abcdef", // named after the install's name, not its ID
+		"t5": "hermes-private-pi",
+	}
+	// Without permission to remove tunnels, a purge refuses before removing anything.
+	h.fake.denyTunnels = true
+	h.fake.changes = nil
+	if err := h.installer.Uninstall(ctx, h.opts.StatePath, true); err == nil || h.changes() != "" {
+		t.Fatalf("purge without tunnel permission: %v, changes %q", err, h.changes())
+	}
+	h.fake.denyTunnels = false
+	// Keeping the data keeps the tunnels: the machine list still refers to them.
+	if err := h.installer.Uninstall(ctx, h.opts.StatePath, false); err != nil || len(h.fake.tunnels) != 5 {
+		t.Fatalf("uninstall keeping data: %v, %d tunnels", err, len(h.fake.tunnels))
+	}
+	if _, err := h.installer.Init(ctx, h.opts); err != nil {
+		t.Fatal(err)
+	}
+	h.fake.changes = nil
+	if err := h.installer.Uninstall(ctx, h.opts.StatePath, true); err != nil {
+		t.Fatal(err)
+	}
+	// The dashboard goes before the tunnels, so it cannot make a new one meanwhile,
+	// and the tunnels go before the database.
+	order := h.changes()
+	worker, tunnel, database := strings.Index(order, "delete worker"), strings.Index(order, "delete tunnel"), strings.Index(order, "delete database")
+	if worker < 0 || !(worker < tunnel && tunnel < database) {
+		t.Fatalf("order of removal: %s", order)
+	}
+	if len(h.fake.tunnels) != 3 || h.fake.tunnels["t1"] != "" || h.fake.tunnels["t2"] != "" || len(h.fake.databases) != 0 {
+		t.Fatalf("after purge: tunnels %v, %d databases", h.fake.tunnels, len(h.fake.databases))
+	}
+}
+
+func TestUninstallLeavesARuleThatIsNoLongerOurs(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	if _, err := h.installer.Init(ctx, h.opts); err != nil {
+		t.Fatal(err)
+	}
+	// Someone reused the rule's slot for a rule of their own.
+	h.fake.rules[0]["ref"] = "their_rule"
+	if err := h.installer.Uninstall(ctx, h.opts.StatePath, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.fake.rules) != 1 {
+		t.Fatalf("a rule that is not ours was deleted: %v", h.fake.rules)
 	}
 }

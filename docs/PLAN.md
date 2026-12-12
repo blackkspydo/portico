@@ -74,8 +74,13 @@ service with another person by email.
 1. **Gate first, address second.** Create the firewall rule or Access rule before the DNS record. In
    testing a new firewall rule took 8 to 16 seconds to take effect.
 2. **The firewall rule always checks for revoked certificates,** not only for a verified one.
-3. **The agent owns its tunnel configuration.** The dashboard can only enable services the agent
-   discovered on that machine. Other devices on the home network need an opt-in in a local config file.
+3. **The agent owns its tunnel configuration.** Tunnels are created as locally managed: the machine
+   invents the tunnel's secret (the dashboard stores only a hash) and a file on the machine decides
+   what the tunnel serves. The dashboard can only enable services the agent discovered on that
+   machine. Other devices on the home network need an opt-in in a local config file.
+   Open question: whether someone holding the dashboard's token could switch a tunnel to remote
+   management and push their own configuration to a running `cloudflared`. Cloudflare's documents
+   do not say.
 4. **Pairing uses a single-use code and an approval click.** The code only puts a machine on the
    list as pending; the owner approves it after comparing a key fingerprint shown on both sides. The
    code is typed at a prompt, never passed on a command line.
@@ -104,6 +109,11 @@ service with another person by email.
   once, and a machine is refused as soon as it is removed.
 - The browser login can create the dashboard's own API token, as long as the login itself holds
   every permission the token gets. One-click setup therefore needs no pasted token.
+- Tunnels run end to end: the dashboard creates a locally managed tunnel with the machine's secret,
+  `cloudflared` connects with a credentials file the agent writes, and Cloudflare reports it healthy.
+- A deleted tunnel is cut off by Cloudflare at once, but `cloudflared` does not notice and keeps
+  running. The agent therefore asks the dashboard every few minutes and stops when it was removed.
+- A rate limiting rule on `/agent/` can be created on the free plan (20 requests per 10 seconds).
 
 ## Not yet verified
 
@@ -117,8 +127,9 @@ service with another person by email.
 
 1. **One machine, one service, certificate route.**
    Done: `portico init` (login, pick domain, deploy Worker and dashboard), and pairing a machine with
-   a code (`portico agent pair`, approve in the dashboard). Remaining: the agent runs a tunnel, add a
-   service by hand, create a per-device certificate, open the private URL.
+   a code (`portico agent pair`, approve in the dashboard), and a tunnel per machine kept running by
+   `portico agent run`. Remaining: add a service by hand, create a per-device certificate, open the
+   private URL. Also: run the agent as a system service, and download `cloudflared` when it is missing.
 2. **Discovery and device sharing.** Agent reports listening web ports and Docker containers. QR flow
    for adding devices. Shared certificates. Revoke and replace.
 3. **Sharing with people.** Share by email with a one-time code, public link with expiry, quick

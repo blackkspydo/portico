@@ -235,6 +235,9 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 	if err := in.ensureAgentPath(ctx, opts, state, record); err != nil {
 		return nil, err
 	}
+	if err := in.ensureRateLimit(ctx, opts, state, record); err != nil {
+		return nil, err
+	}
 
 	// --- Worker ---
 	in.say("Uploading the dashboard…")
@@ -250,6 +253,8 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 			cf.TextBinding("OWNER_EMAIL", opts.OwnerEmail),
 			cf.TextBinding("PORTICO_HOSTNAME", opts.Hostname),
 			cf.TextBinding("PORTICO_VERSION", opts.Version),
+			// For the tunnels the dashboard creates with its own token.
+			cf.TextBinding("CF_ACCOUNT_ID", accountID),
 			// Marks the Worker as this install's, so an interrupted run can recognise it.
 			cf.TextBinding(installIDBinding, state.InstallID),
 		},
@@ -545,18 +550,21 @@ func (in *Installer) Uninstall(ctx context.Context, statePath string, purgeData 
 	}{
 		{"address " + state.Hostname, &state.WorkerDomainID, func(id string) error { return in.CF.DetachWorkerDomain(ctx, state.AccountID, id) }},
 		{"dashboard Worker", &state.WorkerName, func(id string) error { return in.CF.DeleteWorker(ctx, state.AccountID, id) }},
+		{"rate limiting rule", &state.RateLimitRuleID, func(id string) error {
+			return in.removeRateLimit(ctx, state)
+		}},
 		{"machine rule", &state.AgentAppID, func(id string) error { return in.CF.DeleteAccessApp(ctx, state.AccountID, id) }},
 		{"machine policy", &state.AgentPolicyID, func(id string) error { return in.CF.DeleteAccessPolicy(ctx, state.AccountID, id) }},
 		{"login rule", &state.AccessAppID, func(id string) error { return in.CF.DeleteAccessApp(ctx, state.AccountID, id) }},
 		{"login policy", &state.AccessPolicyID, func(id string) error { return in.CF.DeleteAccessPolicy(ctx, state.AccountID, id) }},
 		{"dashboard's Cloudflare token", &state.APITokenID, func(id string) error { return in.CF.DeleteAccountToken(ctx, state.AccountID, id) }},
 	}
-	if purgeData {
-		steps = append(steps, struct {
-			label  string
-			id     *string
-			remove func(id string) error
-		}{"database", &state.D1DatabaseID, func(id string) error { return in.CF.DeleteD1Database(ctx, state.AccountID, id) }})
+	if purgeData && state.D1DatabaseID != "" {
+		// Checked before anything is removed, so a login without tunnel permission
+		// finds out while the install is still whole.
+		if _, err := in.machineTunnels(ctx, state); err != nil {
+			return err
+		}
 	}
 	for _, step := range steps {
 		if *step.id == "" {
@@ -571,7 +579,22 @@ func (in *Installer) Uninstall(ctx context.Context, statePath string, purgeData 
 			return err
 		}
 	}
-	state.AccessAudience = ""
+	if purgeData && state.D1DatabaseID != "" {
+		// Only now, with the dashboard gone, can no new tunnel appear. They go before
+		// the database: once that is deleted nothing else would ever remove them.
+		if err := in.removeTunnels(ctx, state); err != nil {
+			return err
+		}
+		in.say("Removing database…")
+		if err := in.CF.DeleteD1Database(ctx, state.AccountID, state.D1DatabaseID); !gone(err) {
+			return fmt.Errorf("removing database: %w", err)
+		}
+		state.D1DatabaseID = ""
+		if err := save(); err != nil {
+			return err
+		}
+	}
+	state.AccessAudience, state.RateLimitRulesetID = "", ""
 	// Only the database is left, so the next init may choose any address in this account.
 	state.Hostname, state.ZoneID, state.ZoneName, state.TeamDomain = "", "", "", ""
 	if state.D1DatabaseID != "" {
@@ -579,6 +602,48 @@ func (in *Installer) Uninstall(ctx context.Context, statePath string, purgeData 
 		return save()
 	}
 	return removeFile(statePath)
+}
+
+// machineTunnel matches the names the dashboard gives its tunnels: this install's random
+// ID, then a machine ID. Nothing else in the account is named after that ID, so a match
+// is this install's tunnel.
+func machineTunnel(installID string) *regexp.Regexp {
+	return regexp.MustCompile("^portico-" + regexp.QuoteMeta(installID) + "-[0-9a-f]{16}$")
+}
+
+func (in *Installer) machineTunnels(ctx context.Context, state *State) ([]cf.Tunnel, error) {
+	if len(state.InstallID) < 16 {
+		return nil, errors.New("this install has no usable ID, so its tunnels cannot be told apart from others. Nothing was deleted")
+	}
+	tunnels, err := in.CF.Tunnels(ctx, state.AccountID, "portico-"+state.InstallID+"-")
+	if cf.IsStatus(err, http.StatusForbidden) {
+		return nil, fmt.Errorf("this login may not list the account's tunnels (%v), so the machines' tunnels cannot be removed. Nothing was deleted; log in with tunnel permission, or run without --purge-data", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	ours := machineTunnel(state.InstallID)
+	var out []cf.Tunnel
+	for _, tunnel := range tunnels {
+		if ours.MatchString(tunnel.Name) {
+			out = append(out, tunnel)
+		}
+	}
+	return out, nil
+}
+
+func (in *Installer) removeTunnels(ctx context.Context, state *State) error {
+	tunnels, err := in.machineTunnels(ctx, state)
+	if err != nil {
+		return err
+	}
+	for _, tunnel := range tunnels {
+		in.say("Removing tunnel %s…", tunnel.Name)
+		if err := in.CF.DeleteTunnel(ctx, state.AccountID, tunnel.ID); err != nil && !cf.IsStatus(err, http.StatusNotFound) {
+			return fmt.Errorf("removing tunnel %s: %w", tunnel.Name, err)
+		}
+	}
+	return nil
 }
 
 // NewProbe returns the real Probe for hostnames in zone.

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -89,6 +90,14 @@ type dashboard struct {
 	approved bool
 	seen     map[string]bool
 	redirect bool
+
+	noAPI        bool
+	account      string
+	tunnelSecret string
+	tunnelsMade  int
+	tunnelGone   bool
+	busy         int
+	secretsSeen  int
 }
 
 func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +154,34 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if d.approved {
 			status = "active"
 		}
-		reply(http.StatusOK, map[string]string{"name": "pi", "status": status})
+		reported := ""
+		if d.tunnelsMade > 0 && !d.tunnelGone {
+			reported = fmt.Sprintf("00000000-0000-4000-8000-%012d", d.tunnelsMade)
+		}
+		reply(http.StatusOK, map[string]string{"name": "pi", "status": status, "tunnelId": reported})
+	case "/agent/tunnel":
+		id := r.Header.Get("X-Portico-Machine")
+		key, known := d.machines[id]
+		switch {
+		case !known || !verify(purposeAgent, id, key):
+			reply(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		case !d.approved:
+			reply(http.StatusForbidden, map[string]string{"error": "not-approved"})
+		case d.noAPI:
+			reply(http.StatusServiceUnavailable, map[string]string{"error": "no-api-access"})
+		case d.busy > 0:
+			d.busy--
+			reply(http.StatusConflict, map[string]string{"error": "try-again"})
+		default:
+			var fields struct{ TunnelSecret string }
+			_ = json.Unmarshal(body, &fields)
+			d.secretsSeen++
+			if fields.TunnelSecret != d.tunnelSecret {
+				d.tunnelSecret = fields.TunnelSecret
+				d.tunnelsMade++
+			}
+			reply(http.StatusOK, map[string]string{"tunnelId": fmt.Sprintf("00000000-0000-4000-8000-%012d", d.tunnelsMade), "accountTag": d.account})
+		}
 	default:
 		reply(http.StatusNotFound, map[string]string{"error": "not-found"})
 	}
@@ -159,7 +195,7 @@ func print(public []byte) string {
 
 func newDashboard(t *testing.T) (*dashboard, *Client) {
 	t.Helper()
-	d := &dashboard{t: t, code: "ABCDE-FGHJK", machines: map[string]ed25519.PublicKey{}, seen: map[string]bool{}}
+	d := &dashboard{t: t, account: strings.Repeat("a", 32), code: "ABCDE-FGHJK", machines: map[string]ed25519.PublicKey{}, seen: map[string]bool{}}
 	server := httptest.NewServer(d)
 	t.Cleanup(server.Close)
 	parsed, _ := url.Parse(server.URL)
@@ -281,5 +317,196 @@ func TestAddressesAndNames(t *testing.T) {
 	}
 	if ValidName("") || ValidName("-x") || ValidName(strings.Repeat("a", 64)) {
 		t.Error("ValidName accepted a bad name")
+	}
+}
+
+func TestEnsureTunnelKeepsItsSecretAndWritesWhatCloudflaredNeeds(t *testing.T) {
+	retryBusyAfter = time.Millisecond
+	d, client := newDashboard(t)
+	ctx := context.Background()
+	if _, err := client.Pair(ctx, "ABCDE-FGHJK"); err != nil {
+		t.Fatal(err)
+	}
+	files := TunnelFilesFor(filepath.Join(t.TempDir(), "agent", "identity.json"))
+	secretOnDisk := func() string {
+		var creds TunnelCredentials
+		raw, _ := os.ReadFile(files.Credentials)
+		_ = json.Unmarshal(raw, &creds)
+		return creds.TunnelSecret
+	}
+
+	if _, err := EnsureTunnel(ctx, client, files); !errors.Is(err, ErrNotApproved) {
+		t.Fatalf("before approval: got %v", err)
+	}
+	first := secretOnDisk()
+	if first == "" {
+		t.Fatal("the secret was not saved before the dashboard was asked")
+	}
+	d.approved, d.noAPI = true, true
+	if _, err := EnsureTunnel(ctx, client, files); !errors.Is(err, ErrNoAPIAccess) {
+		t.Fatalf("without API access: got %v", err)
+	}
+	if secretOnDisk() != first {
+		t.Fatal("a refused attempt changed the secret")
+	}
+	// A dashboard that is busy with this machine's tunnel is asked again.
+	d.noAPI, d.busy = false, 2
+	creds, err := EnsureTunnel(ctx, client, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.tunnelsMade != 1 || creds.TunnelSecret != first || d.tunnelSecret != first || creds.AccountTag != d.account {
+		t.Fatalf("credentials %+v, dashboard made %d tunnels", creds, d.tunnelsMade)
+	}
+	for _, path := range []string{files.Credentials, files.Config, files.Owner} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v, want a file with mode 0600", path, err)
+		}
+	}
+	config, _ := os.ReadFile(files.Config)
+	for _, want := range []string{"tunnel: " + creds.TunnelID, files.Credentials, "- service: http_status:404"} {
+		if !strings.Contains(string(config), want) {
+			t.Errorf("config lacks %q:\n%s", want, config)
+		}
+	}
+	if strings.Count(string(config), "service:") != 1 {
+		t.Errorf("the tunnel must serve nothing yet:\n%s", config)
+	}
+
+	// Starting again changes nothing.
+	again, err := EnsureTunnel(ctx, client, files)
+	if err != nil || again != creds || d.tunnelsMade != 1 {
+		t.Fatalf("second start: %+v, %v, %d tunnels", again, err, d.tunnelsMade)
+	}
+	// A damaged credentials file means a new secret, hence a new tunnel.
+	_ = os.WriteFile(files.Credentials, []byte("{"), 0o600)
+	if fresh, err := EnsureTunnel(ctx, client, files); err != nil || fresh.TunnelSecret == creds.TunnelSecret || d.tunnelsMade != 2 {
+		t.Fatalf("after damage: %+v, %v, %d tunnels", fresh, err, d.tunnelsMade)
+	}
+}
+
+func TestChecksWhileRunningSendNoSecretAndNeverReplaceTheTunnel(t *testing.T) {
+	d, client := newDashboard(t)
+	ctx := context.Background()
+	if _, err := client.Pair(ctx, "ABCDE-FGHJK"); err != nil {
+		t.Fatal(err)
+	}
+	d.approved = true
+	files := TunnelFilesFor(filepath.Join(t.TempDir(), "identity.json"))
+	creds, err := EnsureTunnel(ctx, client, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := d.secretsSeen
+	if err := CheckTunnel(ctx, client, creds.TunnelID); err != nil {
+		t.Fatal(err)
+	}
+	// The dashboard now has a different tunnel on record, or none.
+	d.tunnelsMade++
+	if err := CheckTunnel(ctx, client, creds.TunnelID); !errors.Is(err, ErrTunnelReplaced) || !Final(err) {
+		t.Fatalf("replaced tunnel: got %v", err)
+	}
+	d.tunnelGone = true
+	if err := CheckTunnel(ctx, client, creds.TunnelID); !errors.Is(err, ErrTunnelReplaced) {
+		t.Fatalf("missing tunnel: got %v", err)
+	}
+	d.approved = false
+	if err := CheckTunnel(ctx, client, creds.TunnelID); !errors.Is(err, ErrNotApproved) {
+		t.Fatalf("unapproved: got %v", err)
+	}
+	delete(d.machines, client.Identity.MachineID)
+	if err := CheckTunnel(ctx, client, creds.TunnelID); !errors.Is(err, ErrNotRecognised) || !Final(err) {
+		t.Fatalf("removed: got %v", err)
+	}
+	if d.secretsSeen != sent || d.tunnelsMade != 2 {
+		t.Fatalf("checks sent the secret %d times and the tunnel count is %d", d.secretsSeen-sent, d.tunnelsMade)
+	}
+	if Final(errors.New("network down")) {
+		t.Fatal("an unreachable dashboard must not stop the tunnel for good")
+	}
+}
+
+func TestIdentitiesSideBySideNeverShareATunnelSecret(t *testing.T) {
+	dir := t.TempDir()
+	home, work := TunnelFilesFor(filepath.Join(dir, "home.json")), TunnelFilesFor(filepath.Join(dir, "work.json"))
+	if home.Dir == work.Dir || home.Credentials == work.Credentials || filepath.Dir(home.Dir) != dir {
+		t.Fatalf("tunnel files overlap: %+v %+v", home, work)
+	}
+	// Even an identity named like a generated file gets a directory, not that file.
+	if odd := TunnelFilesFor(filepath.Join(dir, "credentials.json")); odd.Credentials == filepath.Join(dir, "credentials.json") {
+		t.Fatal("an identity file could be overwritten by its own tunnel credentials")
+	}
+
+	ctx := context.Background()
+	dashA, clientA := newDashboard(t)
+	dashB, clientB := newDashboard(t)
+	for _, c := range []*Client{clientA, clientB} {
+		if _, err := c.Pair(ctx, "ABCDE-FGHJK"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dashA.approved, dashB.approved = true, true
+	credsA, err := EnsureTunnel(ctx, clientA, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The identity file was replaced by one for another dashboard, with the old tunnel
+	// files still there. The old secret must not be sent to the new dashboard.
+	credsB, err := EnsureTunnel(ctx, clientB, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credsB.TunnelSecret == credsA.TunnelSecret || dashB.tunnelSecret == credsA.TunnelSecret {
+		t.Fatal("one dashboard's tunnel secret was sent to another dashboard")
+	}
+
+	if err := RemoveTunnelFiles(home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(home.Dir); !os.IsNotExist(err) {
+		t.Fatal("tunnel files were not removed")
+	}
+}
+
+func TestSupervisorRestartsWithBackoffAndStopsWhenTheMachineIsRemoved(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	var slept []time.Duration
+	var runs int
+	wanted := error(nil)
+	s := &Supervisor{
+		Log:   func(string, ...any) {},
+		Now:   func() time.Time { return now },
+		Sleep: func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil },
+		StillWanted: func(context.Context) error {
+			return wanted
+		},
+	}
+	s.Start = func(context.Context) error {
+		runs++
+		switch runs {
+		case 4:
+			// Stayed up long enough to count as working: the wait starts over.
+			now = now.Add(2 * time.Minute)
+		case 5:
+			// The dashboard is unreachable: keep going.
+			wanted = errors.New("network down")
+		case 6:
+			wanted = ErrNotRecognised
+		}
+		return errors.New("exited")
+	}
+	if err := s.Run(context.Background()); !errors.Is(err, ErrNotRecognised) {
+		t.Fatalf("got %v", err)
+	}
+	want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 2 * time.Second, 4 * time.Second}
+	if fmt.Sprint(slept) != fmt.Sprint(want) {
+		t.Fatalf("waits between restarts:\n got %v\nwant %v", slept, want)
+	}
+
+	// Ctrl-C while the tunnel runs ends quietly.
+	ctx, cancel := context.WithCancel(context.Background())
+	s.Start = func(context.Context) error { cancel(); return errors.New("killed") }
+	if err := s.Run(ctx); err != nil {
+		t.Fatalf("after cancel: %v", err)
 	}
 }
