@@ -27,3 +27,7 @@ You bring a Cloudflare account and a domain. Portico hosts nothing and sees none
 ```sh
 go build -o bin/portico ./cmd/portico
 ```
+
+## Licence
+
+[MIT](LICENSE)
