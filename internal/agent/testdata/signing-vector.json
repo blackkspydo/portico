@@ -1,0 +1,14 @@
+{
+  "seed": "uD4D2y7geUW5myGLNz5TOgAjbZnrFlxjIXmp4dggmoU",
+  "publicKey": "MQCGhOHo3onTw3v-cVT2KnmbfKlGpr_EbijKsq8fUac",
+  "purpose": "portico-agent-v1",
+  "method": "POST",
+  "host": "portico.example.com",
+  "path": "/agent/hello",
+  "subject": "0123456789abcdef",
+  "timestamp": "1800000000",
+  "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+  "body": "{\"hello\":\"wörld\"}",
+  "signature": "WQgsvPHRx1O1jLdtVFagc5Pd8_yZfW0bXtP1xvW6NzeoHOTUAe0aNvS3G88N45xUfxqPsEaOT8H_-144ehRYDg",
+  "fingerprint": "bd01-56e0-01c5-1e8d"
+}

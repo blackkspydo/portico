@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -89,6 +90,16 @@ func EmailPolicy(name, email string) AccessPolicy {
 	}
 }
 
+// BypassPolicy lets every request through without a login. It is only ever attached to
+// the agent path, where the Worker checks a machine's signature instead.
+func BypassPolicy(name string) AccessPolicy {
+	return AccessPolicy{
+		Name:     name,
+		Decision: "bypass",
+		Include:  []map[string]any{{"everyone": map[string]any{}}},
+	}
+}
+
 func (c *Client) CreateAccessPolicy(ctx context.Context, accountID string, policy AccessPolicy) (AccessPolicy, error) {
 	var out AccessPolicy
 	return out, c.call(ctx, http.MethodPost, "/accounts/"+seg(accountID)+"/access/policies", policy, &out)
@@ -109,9 +120,12 @@ type AccessPolicyRef struct {
 }
 
 type AccessApp struct {
-	ID                 string            `json:"id,omitempty"`
-	Name               string            `json:"name"`
-	Domain             string            `json:"domain"`
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name"`
+	Domain string `json:"domain"`
+	// SelfHostedDomains lists every address the rule covers. Cloudflare fills it from
+	// Domain when it is left out, and it can hold more addresses than Domain shows.
+	SelfHostedDomains  []string          `json:"self_hosted_domains,omitempty"`
 	Type               string            `json:"type"`
 	SessionDuration    string            `json:"session_duration,omitempty"`
 	AppLauncherVisible bool              `json:"app_launcher_visible"`
@@ -170,6 +184,25 @@ func (c *Client) CreateD1Database(ctx context.Context, accountID, name string) (
 
 func (c *Client) DeleteD1Database(ctx context.Context, accountID, databaseID string) error {
 	return c.call(ctx, http.MethodDelete, "/accounts/"+seg(accountID)+"/d1/database/"+seg(databaseID), nil, nil)
+}
+
+// SelectD1 runs one statement with parameters and returns its rows.
+func (c *Client) SelectD1(ctx context.Context, accountID, databaseID, sql string, params ...any) ([]map[string]any, error) {
+	var out []struct {
+		Success bool             `json:"success"`
+		Results []map[string]any `json:"results"`
+	}
+	if params == nil {
+		params = []any{}
+	}
+	path := "/accounts/" + seg(accountID) + "/d1/database/" + seg(databaseID) + "/query"
+	if err := c.call(ctx, http.MethodPost, path, map[string]any{"sql": sql, "params": params}, &out); err != nil {
+		return nil, err
+	}
+	if len(out) != 1 || !out[0].Success {
+		return nil, errors.New("d1 statement failed")
+	}
+	return out[0].Results, nil
 }
 
 // QueryD1 runs SQL and fails if any statement in it failed.
@@ -267,6 +300,27 @@ func (c *Client) WorkerExists(ctx context.Context, accountID, name string) (bool
 	return false, nil
 }
 
+// WorkerHasSecret reports whether a Worker holds a secret of this name. Cloudflare never
+// returns a secret's value, only that it is there.
+func (c *Client) WorkerHasSecret(ctx context.Context, accountID, name, secret string) (bool, error) {
+	var out struct {
+		Bindings []struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		} `json:"bindings"`
+	}
+	path := "/accounts/" + seg(accountID) + "/workers/scripts/" + seg(name) + "/settings"
+	if err := c.call(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return false, err
+	}
+	for _, b := range out.Bindings {
+		if b.Type == "secret_text" && b.Name == secret {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // WorkerTextBinding returns the value of a plain-text binding on a Worker, or "" when
 // the Worker has no such binding.
 func (c *Client) WorkerTextBinding(ctx context.Context, accountID, name, binding string) (string, error) {
@@ -326,4 +380,52 @@ func (c *Client) AttachWorkerDomain(ctx context.Context, accountID string, domai
 
 func (c *Client) DetachWorkerDomain(ctx context.Context, accountID, domainID string) error {
 	return c.call(ctx, http.MethodDelete, "/accounts/"+seg(accountID)+"/workers/domains/"+seg(domainID), nil, nil)
+}
+
+// PutWorkerSecret sets a secret on a Worker. The value is write-only: Cloudflare never
+// returns it again.
+func (c *Client) PutWorkerSecret(ctx context.Context, accountID, script, name, value string) error {
+	path := "/accounts/" + seg(accountID) + "/workers/scripts/" + seg(script) + "/secrets"
+	return c.call(ctx, http.MethodPut, path, map[string]string{"name": name, "text": value, "type": "secret_text"}, nil)
+}
+
+// --- Account-owned API tokens ---
+
+type PermissionGroup struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Scopes []string `json:"scopes"`
+}
+
+func (c *Client) PermissionGroups(ctx context.Context, accountID string) ([]PermissionGroup, error) {
+	var out []PermissionGroup
+	return out, c.call(ctx, http.MethodGet, "/accounts/"+seg(accountID)+"/tokens/permission_groups", nil, &out)
+}
+
+type TokenPolicy struct {
+	Effect           string              `json:"effect"`
+	Resources        map[string]string   `json:"resources"`
+	PermissionGroups []map[string]string `json:"permission_groups"`
+}
+
+type AccountToken struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	// Value is only present in the response to creation.
+	Value string `json:"value"`
+}
+
+func (c *Client) CreateAccountToken(ctx context.Context, accountID, name string, policies []TokenPolicy) (AccountToken, error) {
+	var out AccountToken
+	body := map[string]any{"name": name, "policies": policies}
+	return out, c.call(ctx, http.MethodPost, "/accounts/"+seg(accountID)+"/tokens", body, &out)
+}
+
+func (c *Client) GetAccountToken(ctx context.Context, accountID, tokenID string) (AccountToken, error) {
+	var out AccountToken
+	return out, c.call(ctx, http.MethodGet, "/accounts/"+seg(accountID)+"/tokens/"+seg(tokenID), nil, &out)
+}
+
+func (c *Client) DeleteAccountToken(ctx context.Context, accountID, tokenID string) error {
+	return c.call(ctx, http.MethodDelete, "/accounts/"+seg(accountID)+"/tokens/"+seg(tokenID), nil, nil)
 }

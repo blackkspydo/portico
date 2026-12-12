@@ -30,11 +30,19 @@ type State struct {
 	AccessPolicyID string `json:"access_policy_id,omitempty"`
 	AccessAppID    string `json:"access_app_id,omitempty"`
 	AccessAudience string `json:"access_audience,omitempty"`
+	// The agent path is exempt from the login: machines sign their requests instead.
+	AgentPolicyID  string `json:"agent_policy_id,omitempty"`
+	AgentAppID     string `json:"agent_app_id,omitempty"`
 	WorkerName     string `json:"worker_name,omitempty"`
 	WorkerDomainID string `json:"worker_domain_id,omitempty"`
+	// APITokenID identifies the Worker's Cloudflare API token. The token's value is
+	// never written here; only the Worker holds it.
+	APITokenID string `json:"api_token_id,omitempty"`
 }
 
-const stateVersion = 1
+// Version 2 added the machine rule and the dashboard's token. Older builds refuse a
+// version-2 file, so they cannot uninstall while leaving those two behind.
+const stateVersion = 2
 
 // DefaultStatePath is where state lives when the user does not choose a path.
 func DefaultStatePath(name string) (string, error) {
@@ -57,6 +65,13 @@ func LoadState(path string) (*State, error) {
 	var state State
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return nil, fmt.Errorf("state file %s is not valid: %w", path, err)
+	}
+	if state.InstallID == "" || state.Name == "" {
+		return nil, fmt.Errorf("%s is not a Portico state file", path)
+	}
+	if state.Version == 1 {
+		// Version 1 has the same fields, minus the ones added since.
+		state.Version = stateVersion
 	}
 	if state.Version != stateVersion {
 		return nil, fmt.Errorf("state file %s has version %d; this portico understands version %d", path, state.Version, stateVersion)

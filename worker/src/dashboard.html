@@ -17,6 +17,17 @@
   .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .row:last-child { border-bottom: 0; }
   .ok { color: var(--ok); } .warn { color: var(--warn); }
+  .small { font-size: 13px; }
+  .head, .machine { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .machine { padding: 12px 0; border-top: 1px solid var(--line); }
+  .head { margin-bottom: 12px; }
+  .name { font-weight: 600; }
+  .actions { display: flex; gap: 8px; flex-shrink: 0; }
+  .code { font: 600 26px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 2px; }
+  #pairing { border-top: 1px solid var(--line); padding: 12px 0 4px; }
+  button { font: inherit; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--fg); background: var(--fg); color: var(--bg); cursor: pointer; }
+  button.quiet { background: transparent; color: var(--fg); border-color: var(--line); }
+  button:disabled { opacity: .5; cursor: default; }
   code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
 </style>
 </head>
@@ -32,23 +43,106 @@
   </div>
 
   <div class="card">
-    <p><strong>No machines yet.</strong></p>
-    <p class="muted">Adding machines and services arrives in the next version of Portico.</p>
+    <div class="head">
+      <strong>Machines</strong>
+      <button id="add" type="button">Add a machine</button>
+    </div>
+    <div id="pairing" hidden>
+      <p>On the machine you want to add, run:</p>
+      <p><code id="command"></code></p>
+      <p>and enter this code when it asks:</p>
+      <p class="code" id="code"></p>
+      <p class="muted">The code works once and stops working at <span id="expires"></span>. The machine then appears below for you to approve.</p>
+    </div>
+    <p id="error" class="warn" hidden></p>
+    <div id="machines"><p class="muted">Loading…</p></div>
   </div>
 </main>
 <script>
-  (async () => {
-    const set = (id, text, cls) => { const el = document.getElementById(id); el.textContent = text; if (cls) el.className = cls; };
-    try {
-      const res = await fetch("/api/me", { headers: { accept: "application/json" } });
-      if (!res.ok) throw new Error(String(res.status));
-      const me = await res.json();
-      set("email", me.email);
-      set("version", me.version);
-      set("token", me.apiTokenReady ? "Ready" : "Not set up", me.apiTokenReady ? "ok" : "warn");
-    } catch {
-      set("email", "Could not load. Refresh the page.", "warn");
+  (() => {
+    const $ = (id) => document.getElementById(id);
+    const set = (id, text, cls) => { const el = $(id); el.textContent = text; if (cls) el.className = cls; };
+    const el = (tag, text, cls) => { const node = document.createElement(tag); if (text) node.textContent = text; if (cls) node.className = cls; return node; };
+
+    async function api(method, path) {
+      const headers = { accept: "application/json" };
+      // Marks the request as coming from this page; the server refuses changes without it.
+      if (method !== "GET") headers["x-portico-request"] = "1";
+      const res = await fetch(path, { method, headers });
+      if (!res.ok) throw new Error(res.status === 403 ? "Your login has expired. Refresh the page." : "Request failed (" + res.status + ").");
+      return res.json();
     }
+    function fail(error) { const box = $("error"); box.textContent = error.message; box.hidden = false; }
+    const ago = (seconds) => {
+      if (!seconds) return "never";
+      const diff = Math.max(0, Math.floor(Date.now() / 1000) - seconds);
+      if (diff < 90) return "just now";
+      if (diff < 5400) return Math.round(diff / 60) + " min ago";
+      if (diff < 129600) return Math.round(diff / 3600) + " h ago";
+      return Math.round(diff / 86400) + " days ago";
+    };
+
+    function button(label, onClick, cls) {
+      const node = el("button", label, cls);
+      node.type = "button";
+      node.addEventListener("click", async () => {
+        node.disabled = true;
+        try { $("error").hidden = true; await onClick(); await loadMachines(); } catch (error) { fail(error); }
+        node.disabled = false;
+      });
+      return node;
+    }
+
+    function render(machines) {
+      const list = $("machines");
+      list.replaceChildren();
+      if (machines.length === 0) { list.append(el("p", "No machines yet.", "muted")); return; }
+      for (const machine of machines) {
+        const row = el("div", "", "machine");
+        const about = el("div");
+        about.append(el("div", machine.name, "name"));
+        const pending = machine.status === "pending";
+        about.append(el("div", pending
+          ? "Waiting for your approval. Check that the machine shows the same fingerprint: " + machine.fingerprint
+          : "Fingerprint " + machine.fingerprint + " · last seen " + ago(machine.lastSeenAt), pending ? "warn small" : "muted small"));
+        const actions = el("div", "", "actions");
+        if (pending) actions.append(button("Approve", () => api("POST", "/api/machines/" + machine.id + "/approve")));
+        actions.append(button(pending ? "Reject" : "Remove", async () => {
+          if (pending || confirm("Remove " + machine.name + "? It will lose access at once.")) await api("DELETE", "/api/machines/" + machine.id);
+        }, "quiet"));
+        row.append(about, actions);
+        list.append(row);
+      }
+    }
+
+    async function loadMachines() { render((await api("GET", "/api/machines")).machines); }
+
+    $("add").addEventListener("click", async () => {
+      $("add").disabled = true;
+      try {
+        $("error").hidden = true;
+        const { code, expiresAt } = await api("POST", "/api/pairing-codes");
+        set("command", "portico agent pair --url " + location.origin);
+        set("code", code);
+        set("expires", new Date(expiresAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+        $("pairing").hidden = false;
+      } catch (error) { fail(error.message.includes("429") ? new Error("Too many unused codes. Wait a few minutes for one to expire.") : error); }
+      $("add").disabled = false;
+    });
+
+    (async () => {
+      try {
+        const me = await api("GET", "/api/me");
+        set("email", me.email);
+        set("version", me.version);
+        set("token", me.apiTokenReady ? "Ready" : "Not set up", me.apiTokenReady ? "ok" : "warn");
+        await loadMachines();
+      } catch (error) {
+        set("email", "Could not load. Refresh the page.", "warn");
+      }
+      // Keeps the list current while a machine is being added or approved.
+      setInterval(() => { if (!document.hidden) loadMachines().catch(() => {}); }, 5000);
+    })();
   })();
 </script>
 </body>

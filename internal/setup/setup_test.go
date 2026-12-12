@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blackkspydo/portico/internal/agent"
 	"github.com/blackkspydo/portico/internal/cf"
 )
 
@@ -28,6 +29,11 @@ type fakeCloudflare struct {
 	noZeroTrust bool
 	failAttach  bool
 	failUpload  bool
+	denyTokens  bool
+	tokens      map[string][]any // id -> policies
+	secrets     map[string]string
+	machines    map[string]map[string]any // public key -> row
+	tokenSeq    int
 	dnsRecords  []string // hostnames with a record
 	apps        map[string]map[string]any
 	policies    map[string]map[string]any
@@ -42,6 +48,7 @@ func newFake() *fakeCloudflare {
 	return &fakeCloudflare{
 		apps: map[string]map[string]any{}, policies: map[string]map[string]any{},
 		databases: map[string]string{}, workers: map[string]map[string]any{}, domains: map[string]string{},
+		tokens: map[string][]any{}, secrets: map[string]string{}, machines: map[string]map[string]any{},
 	}
 }
 
@@ -148,7 +155,24 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.changes = append(f.changes, "create database")
 		ok(map[string]string{"uuid": id, "name": body["name"].(string)})
 	case strings.HasSuffix(path, "/query"):
-		ok([]map[string]bool{{"success": true}})
+		// Just enough of the machines table for AddThisMachine.
+		sql, _ := body["sql"].(string)
+		params, _ := body["params"].([]any)
+		rows := []map[string]any{}
+		switch {
+		case strings.HasPrefix(sql, "INSERT INTO machines"):
+			key := params[2].(string)
+			if _, listed := f.machines[key]; !listed {
+				f.machines[key] = map[string]any{"id": params[0], "name": params[1]}
+			}
+			f.machines[key]["status"] = "active"
+			rows = append(rows, f.machines[key])
+		case strings.HasPrefix(sql, "SELECT id FROM machines"):
+			if row, listed := f.machines[params[0].(string)]; listed {
+				rows = append(rows, row)
+			}
+		}
+		ok([]map[string]any{{"success": true, "results": rows}})
 	case strings.HasPrefix(path, "/d1/database/"):
 		if _, found := f.databases[last]; !found {
 			fail(http.StatusNotFound, "no database")
@@ -166,9 +190,46 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			out = append(out, map[string]string{"id": name})
 		}
 		ok(out)
+	case route == "GET /tokens/permission_groups":
+		if f.denyTokens {
+			fail(http.StatusForbidden, "not allowed")
+			return
+		}
+		ok([]map[string]any{
+			{"id": "g-tunnel", "name": "Cloudflare Tunnel Write", "scopes": []string{"com.cloudflare.api.account"}},
+			{"id": "g-dns", "name": "DNS Write", "scopes": []string{"com.cloudflare.api.account.zone"}},
+			{"id": "g-ssl", "name": "SSL and Certificates Write", "scopes": []string{"com.cloudflare.api.account.zone"}},
+			{"id": "g-ssl-acct", "name": "SSL and Certificates Write", "scopes": []string{"com.cloudflare.api.account"}},
+			{"id": "g-waf", "name": "Zone WAF Write", "scopes": []string{"com.cloudflare.api.account.zone"}},
+			{"id": "g-access", "name": "Access: Apps and Policies Write", "scopes": []string{"com.cloudflare.api.account"}},
+		})
+	case route == "POST /tokens":
+		f.tokenSeq++
+		id := fmt.Sprintf("token-%d", f.tokenSeq)
+		f.tokens[id] = body["policies"].([]any)
+		f.changes = append(f.changes, "create token")
+		ok(map[string]string{"id": id, "status": "active", "value": "secret-value-" + id})
+	case strings.HasPrefix(path, "/tokens/"):
+		if _, found := f.tokens[last]; !found {
+			fail(http.StatusNotFound, "no token")
+			return
+		}
+		if r.Method == http.MethodDelete {
+			delete(f.tokens, last)
+			f.changes = append(f.changes, "delete token")
+		}
+		ok(map[string]string{"id": last, "status": "active"})
+	case strings.HasSuffix(path, "/secrets"):
+		f.secrets[body["name"].(string)] = body["text"].(string)
+		f.changes = append(f.changes, "set secret")
+		ok(nil)
 	case strings.HasSuffix(path, "/settings"):
 		name := strings.TrimSuffix(strings.TrimPrefix(path, "/workers/scripts/"), "/settings")
-		ok(map[string]any{"bindings": f.workers[name]["bindings"]})
+		bindings, _ := f.workers[name]["bindings"].([]any)
+		for secret := range f.secrets {
+			bindings = append(bindings[:len(bindings):len(bindings)], map[string]any{"type": "secret_text", "name": secret})
+		}
+		ok(map[string]any{"bindings": bindings})
 	case strings.HasSuffix(path, "/subdomain"):
 		f.changes = append(f.changes, "disable workers.dev")
 		ok(nil)
@@ -251,7 +312,10 @@ func newHarness(t *testing.T) *harness {
 	installer := NewInstaller(client, io.Discard)
 	installer.Wait = func(context.Context, time.Duration) error { return nil }
 	installer.GateTimeout = time.Second
-	installer.Probe = func(context.Context, string) (int, string, error) {
+	installer.Probe = func(_ context.Context, target string) (int, string, error) {
+		if strings.Contains(target, "/agent/") {
+			return http.StatusMethodNotAllowed, "", nil
+		}
 		return http.StatusFound, "https://team.cloudflareaccess.com/cdn-cgi/access/login/home.example.com", nil
 	}
 	return &harness{fake: fake, installer: installer, opts: Options{
@@ -272,7 +336,7 @@ func TestInitPutsTheLoginGateUpBeforeTheAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "create database, create policy, create app, upload worker, disable workers.dev, attach domain"
+	want := "create database, create policy, create app, create policy, create app, upload worker, disable workers.dev, create token, set secret, attach domain"
 	if h.changes() != want {
 		t.Fatalf("order of changes:\n got %s\nwant %s", h.changes(), want)
 	}
@@ -323,10 +387,10 @@ func TestInitAgainUpdatesInPlace(t *testing.T) {
 	if _, err := h.installer.Init(context.Background(), h.opts); err != nil {
 		t.Fatal(err)
 	}
-	if want := "update policy, update app, upload worker, disable workers.dev"; h.changes() != want {
+	if want := "update policy, update app, update policy, update app, upload worker, disable workers.dev"; h.changes() != want {
 		t.Fatalf("second run changes:\n got %s\nwant %s", h.changes(), want)
 	}
-	if len(h.fake.apps) != 1 || len(h.fake.policies) != 1 || len(h.fake.databases) != 1 || len(h.fake.domains) != 1 {
+	if len(h.fake.apps) != 2 || len(h.fake.policies) != 2 || len(h.fake.databases) != 1 || len(h.fake.domains) != 1 {
 		t.Fatalf("second run duplicated something: %+v", h.fake)
 	}
 
@@ -388,7 +452,7 @@ func TestAFailedInitCanBeUninstalledAndKeepsTheDatabaseByDefault(t *testing.T) {
 	if err := h.installer.Uninstall(context.Background(), h.opts.StatePath, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "delete worker, delete app, delete policy"; h.changes() != want {
+	if want := "delete worker, delete app, delete policy, delete app, delete policy, delete token"; h.changes() != want {
 		t.Fatalf("uninstall changes:\n got %s\nwant %s", h.changes(), want)
 	}
 	state, err := LoadState(h.opts.StatePath)
@@ -410,7 +474,7 @@ func TestAFailedInitCanBeUninstalledAndKeepsTheDatabaseByDefault(t *testing.T) {
 	if err := h.installer.Uninstall(context.Background(), h.opts.StatePath, true); err != nil {
 		t.Fatal(err)
 	}
-	if want := "detach domain, delete worker, delete app, delete policy, delete database"; h.changes() != want {
+	if want := "detach domain, delete worker, delete app, delete policy, delete app, delete policy, delete token, delete database"; h.changes() != want {
 		t.Fatalf("purge changes:\n got %s\nwant %s", h.changes(), want)
 	}
 	if state, _ := LoadState(h.opts.StatePath); state != nil {
@@ -538,5 +602,242 @@ func TestAfterUninstallKeepingDataAnotherHostnameCanBeChosen(t *testing.T) {
 	}
 	if strings.Contains(h.changes(), "create database") {
 		t.Fatalf("the kept database was not reused: %s", h.changes())
+	}
+}
+
+func TestTheDashboardTokenIsNarrowAndItsValueNeverTouchesDisk(t *testing.T) {
+	h := newHarness(t)
+	state, err := h.installer.Init(context.Background(), h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policies, _ := json.Marshal(h.fake.tokens[state.APITokenID])
+	for _, want := range []string{"g-tunnel", "g-dns", `"g-ssl"`, "g-waf", "com.cloudflare.api.account.acct-1", "com.cloudflare.api.account.zone.zone-1"} {
+		if !strings.Contains(string(policies), want) {
+			t.Errorf("token policies lack %s: %s", want, policies)
+		}
+	}
+	// It must not be able to edit login rules, nor reach beyond this account and zone.
+	for _, forbidden := range []string{"g-access", "g-ssl-acct", `.*"`} {
+		if strings.Contains(string(policies), forbidden) {
+			t.Errorf("token policies include %s: %s", forbidden, policies)
+		}
+	}
+	value := h.fake.secrets["CF_API_TOKEN"]
+	if value == "" {
+		t.Fatal("the Worker was not given the token")
+	}
+	onDisk, _ := os.ReadFile(h.opts.StatePath)
+	if strings.Contains(string(onDisk), value) {
+		t.Fatal("the token value was written to the state file")
+	}
+
+	// A second run keeps the same token.
+	h.fake.changes = nil
+	if _, err := h.installer.Init(context.Background(), h.opts); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(h.changes(), "token") || strings.Contains(h.changes(), "secret") {
+		t.Fatalf("second run touched the token: %s", h.changes())
+	}
+
+	// One deleted by hand is replaced.
+	delete(h.fake.tokens, state.APITokenID)
+	if _, err := h.installer.Init(context.Background(), h.opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.fake.tokens) != 1 {
+		t.Fatalf("expected exactly one replacement token, have %d", len(h.fake.tokens))
+	}
+
+	// A run that stopped after creating the token but before the Worker received it:
+	// the token is on record and active, yet the Worker holds nothing.
+	delete(h.fake.secrets, "CF_API_TOKEN")
+	h.fake.changes = nil
+	if _, err := h.installer.Init(context.Background(), h.opts); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.changes(), "delete token, create token, set secret") {
+		t.Fatalf("an undelivered token was not replaced: %s", h.changes())
+	}
+	if len(h.fake.tokens) != 1 || !strings.HasPrefix(h.fake.secrets["CF_API_TOKEN"], "secret-value-") {
+		t.Fatalf("want one token held by the Worker, have %d tokens and secret %q", len(h.fake.tokens), h.fake.secrets["CF_API_TOKEN"])
+	}
+}
+
+func TestInitStillSucceedsWhenTheLoginMayNotCreateTokens(t *testing.T) {
+	h := newHarness(t)
+	h.fake.denyTokens = true
+	var out strings.Builder
+	h.installer.Out = &out
+	state, err := h.installer.Init(context.Background(), h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.APITokenID != "" || state.WorkerDomainID == "" {
+		t.Fatalf("unexpected state: %+v", state)
+	}
+	if !strings.Contains(out.String(), "cannot manage machines yet") {
+		t.Fatalf("the user was not told:\n%s", out.String())
+	}
+}
+
+func TestOnlyTheAgentPathIsExemptFromTheLogin(t *testing.T) {
+	h := newHarness(t)
+	state, err := h.installer.Init(context.Background(), h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.fake.apps) != 2 || len(h.fake.policies) != 2 {
+		t.Fatalf("want exactly two login rules and two policies, got %d and %d", len(h.fake.apps), len(h.fake.policies))
+	}
+	exempt, policy := h.fake.apps[state.AgentAppID], h.fake.policies[state.AgentPolicyID]
+	if exempt["domain"] != "home.example.com/agent" || policy["decision"] != "bypass" {
+		t.Errorf("exemption is wrong: app=%v policy=%v", exempt, policy)
+	}
+	if refs := fmt.Sprint(exempt["policies"]); !strings.Contains(refs, state.AgentPolicyID) || strings.Contains(refs, state.AccessPolicyID) {
+		t.Errorf("exemption uses the wrong policy: %s", refs)
+	}
+	// The rule in front of the dashboard itself must still be the owner-only one.
+	gate := h.fake.apps[state.AccessAppID]
+	if gate["domain"] != "home.example.com" || strings.Contains(fmt.Sprint(gate["policies"]), state.AgentPolicyID) ||
+		h.fake.policies[state.AccessPolicyID]["decision"] != "allow" {
+		t.Errorf("the dashboard's own login rule was weakened: %v", gate)
+	}
+
+	if err := h.installer.Uninstall(context.Background(), h.opts.StatePath, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.fake.apps) != 0 || len(h.fake.policies) != 0 {
+		t.Errorf("uninstall left login rules behind: %v %v", h.fake.apps, h.fake.policies)
+	}
+}
+
+func TestInitRefusesAStrangersLoginRuleUnderTheSameAddress(t *testing.T) {
+	h := newHarness(t)
+	h.fake.apps["theirs"] = map[string]any{"id": "theirs", "domain": "home.example.com/agent"}
+	if _, err := h.installer.Init(context.Background(), h.opts); err == nil || !strings.Contains(err.Error(), "home.example.com/agent") {
+		t.Fatalf("want a refusal naming the other rule, got %v", err)
+	}
+	if h.changes() != "" {
+		t.Errorf("changes were made before refusing: %s", h.changes())
+	}
+}
+
+func TestAMachineRuleFromAnInterruptedRunIsAdoptedNotDuplicated(t *testing.T) {
+	h := newHarness(t)
+	state, err := h.installer.Init(context.Background(), h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As if the run had stopped right after Cloudflare created the rule.
+	stranded := state.AgentAppID
+	state.AgentAppID = ""
+	if err := SaveState(h.opts.StatePath, state); err != nil {
+		t.Fatal(err)
+	}
+	again, err := h.installer.Init(context.Background(), h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.AgentAppID != stranded || len(h.fake.apps) != 2 {
+		t.Fatalf("want the stranded rule %s adopted, got %s with %d rules", stranded, again.AgentAppID, len(h.fake.apps))
+	}
+}
+
+func TestALaterRunStillRefusesAStrangersRuleUnderTheAddress(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.installer.Init(context.Background(), h.opts); err != nil {
+		t.Fatal(err)
+	}
+	h.fake.apps["theirs"] = map[string]any{"id": "theirs", "name": "someone else", "domain": "home.example.com/api"}
+	h.fake.changes = nil
+	if _, err := h.installer.Init(context.Background(), h.opts); err == nil || !strings.Contains(err.Error(), "home.example.com/api") {
+		t.Fatalf("want a refusal naming the other rule, got %v", err)
+	}
+	if h.changes() != "" {
+		t.Errorf("changes were made before refusing: %s", h.changes())
+	}
+}
+
+func TestOlderStateIsReadAndOtherFilesAreNot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"install_id":"abc","name":"portico"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := LoadState(path); err != nil || state.Version != stateVersion {
+		t.Fatalf("version 1 state: %+v, %v", state, err)
+	}
+	// A machine identity file is also version 1 JSON; it must not pass for install state.
+	if err := os.WriteFile(path, []byte(`{"version":1,"url":"https://x","name":"pi","private_key":"k"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadState(path); err == nil {
+		t.Fatal("a file that is not install state was accepted")
+	}
+}
+
+func TestTheComputerRunningSetupIsAddedOnceAndApproved(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	state, err := h.installer.Init(ctx, h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "agent", "identity.json")
+	if err := h.installer.AddThisMachine(ctx, state, path, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := agent.LoadIdentity(path)
+	if err != nil || id == nil || id.URL != "https://home.example.com" || id.MachineID == "" {
+		t.Fatalf("identity: %+v, %v", id, err)
+	}
+	key, _ := id.PublicKey()
+	row := h.fake.machines[key]
+	if row == nil || row["id"] != id.MachineID || row["status"] != "active" || row["name"] != "laptop" {
+		t.Fatalf("machine list entry: %v", row)
+	}
+
+	// Running setup again keeps the same key and the same entry.
+	if err := h.installer.AddThisMachine(ctx, state, path, "renamed"); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := agent.LoadIdentity(path)
+	if *again != *id || len(h.fake.machines) != 1 {
+		t.Fatalf("second run changed the machine: %+v, %d entries", again, len(h.fake.machines))
+	}
+
+	// A pairing that was never approved is approved, under the ID the dashboard gave it.
+	pending := filepath.Join(t.TempDir(), "identity.json")
+	half, _ := agent.NewIdentity("https://home.example.com", "pi")
+	_ = agent.SaveIdentity(pending, half)
+	halfKey, _ := half.PublicKey()
+	h.fake.machines[halfKey] = map[string]any{"id": "00000000000000aa", "name": "pi", "status": "pending"}
+	if err := h.installer.AddThisMachine(ctx, state, pending, "pi"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := agent.LoadIdentity(pending); got.MachineID != "00000000000000aa" || h.fake.machines[halfKey]["status"] != "active" {
+		t.Fatalf("pending pairing: %+v %v", got, h.fake.machines[halfKey])
+	}
+
+	// A key that belongs to some other dashboard is left alone.
+	other := filepath.Join(t.TempDir(), "identity.json")
+	foreign, _ := agent.NewIdentity("https://portico.elsewhere.com", "pi")
+	_ = agent.SaveIdentity(other, foreign)
+	if err := h.installer.AddThisMachine(ctx, state, other, "pi"); err == nil {
+		t.Fatal("a machine of another dashboard was taken over")
+	}
+	if kept, _ := agent.LoadIdentity(other); *kept != *foreign || len(h.fake.machines) != 2 {
+		t.Fatal("the other dashboard's identity was changed")
+	}
+
+	// The same install moving to a new address keeps its machine.
+	moved := *state
+	moved.Hostname = "portico.example.com"
+	if err := h.installer.AddThisMachine(ctx, &moved, path, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := agent.LoadIdentity(path); got.URL != "https://portico.example.com" || got.MachineID != id.MachineID {
+		t.Fatalf("after moving: %+v", got)
 	}
 }

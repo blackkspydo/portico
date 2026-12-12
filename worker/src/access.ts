@@ -1,3 +1,5 @@
+import { base64UrlToBytes } from "./encoding.ts";
+
 // Verifies the signed login token Cloudflare Access adds to every request it lets through.
 // The Worker treats this as its only identity check, so every failure path must reject.
 
@@ -44,19 +46,6 @@ const attempts = new Map<string, number>();
 const pending = new Map<string, Promise<KeyCache | null>>();
 
 export type KeyFetcher = (url: string) => Promise<Response>;
-
-function base64UrlToBytes(value: string): Uint8Array | null {
-  if (!/^[A-Za-z0-9_-]*$/.test(value)) return null;
-  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
-  try {
-    const binary = atob(padded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-  } catch {
-    return null;
-  }
-}
 
 function parseJsonSegment(segment: string): Record<string, unknown> | null {
   const bytes = base64UrlToBytes(segment);

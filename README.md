@@ -3,8 +3,8 @@
 One dashboard for reaching the web services on your own machines, privately, from anywhere. Built on
 Cloudflare Tunnel, running entirely in your own Cloudflare account.
 
-> Status: early. `portico init` works and deploys the dashboard. Adding machines and services is
-> next. See [docs/PLAN.md](docs/PLAN.md).
+> Status: early. `portico init` deploys the dashboard and machines can be paired with it. Tunnels
+> and services are next. See [docs/PLAN.md](docs/PLAN.md).
 
 ## What it will do
 
@@ -31,6 +31,17 @@ You need a Cloudflare account with a domain on it and Zero Trust switched on (fr
 portico init         # log in with Cloudflare, pick a domain, deploy the dashboard
 portico uninstall    # remove what init created; add --purge-data to delete the database too
 ```
+
+The computer you run `init` on is added to your machine list automatically (pass `--no-machine` to
+skip that). To add another machine, choose "Add a machine" in the dashboard, then on that machine run:
+
+```sh
+portico agent pair --url https://portico.<your domain>   # asks for the code the dashboard shows
+portico agent status                                     # is this machine approved?
+portico agent forget                                     # delete this machine's key
+```
+
+The machine shows a fingerprint. Approve it in the dashboard only if the same fingerprint appears there.
 
 `init` opens Cloudflare's consent page, creates a login rule limited to your email, then puts the
 dashboard at `portico.<your domain>`. It can be run again to update. On a machine without a browser,

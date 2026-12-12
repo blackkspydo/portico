@@ -1,4 +1,6 @@
 import { verifyAccessToken, type KeyFetcher } from "./access.ts";
+import { forbidden, json, respond } from "./http.ts";
+import { approveMachine, createPairingCode, handleAgent, listMachines, removeMachine } from "./machines.ts";
 
 export interface Env {
   DB: D1Database;
@@ -8,7 +10,7 @@ export interface Env {
   PORTICO_VERSION: string;
   PORTICO_HOSTNAME: string;
   PORTICO_INSTALL_ID?: string;
-  /** Narrow Cloudflare API token. Absent until a later setup step adds one. */
+  /** Narrow Cloudflare API token. Absent when setup could not create one. */
   CF_API_TOKEN?: string;
 }
 
@@ -18,35 +20,24 @@ export interface Deps {
   nowMs?: number;
 }
 
-const SECURITY_HEADERS: Record<string, string> = {
-  "content-security-policy":
-    "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-  "cache-control": "no-store",
-};
-
-function respond(body: string, status: number, contentType: string): Response {
-  return new Response(body, { status, headers: { "content-type": contentType, ...SECURITY_HEADERS } });
-}
-
-function json(value: unknown, status = 200): Response {
-  return respond(JSON.stringify(value), status, "application/json; charset=utf-8");
-}
-
-const forbidden = () => respond("Forbidden", 403, "text/plain; charset=utf-8");
-
 export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {
   const url = new URL(request.url);
+  const nowMs = deps.nowMs ?? Date.now();
   // Only the hostname the Access login protects is served. Any other address that
   // reaches this Worker (workers.dev, a stray route) gets nothing.
-  if (!env.PORTICO_HOSTNAME || url.hostname !== env.PORTICO_HOSTNAME) return forbidden();
+  // Plain http is refused too: a pairing code or a login token must never arrive unencrypted.
+  if (!env.PORTICO_HOSTNAME || url.hostname !== env.PORTICO_HOSTNAME || url.protocol !== "https:") return forbidden();
+
+  // Machines cannot log in through a browser, so /agent/ is let past the login and
+  // checks a signature on every request instead. Nothing else is ever served from here,
+  // and nothing under /agent/ trusts a login.
+  if (url.pathname.startsWith("/agent/")) return handleAgent(request, env.DB, env.PORTICO_HOSTNAME, nowMs);
 
   const result = await verifyAccessToken(
     request.headers.get("cf-access-jwt-assertion"),
     { teamDomain: env.ACCESS_TEAM_DOMAIN, audience: env.ACCESS_AUD },
     deps.fetchKeys,
-    deps.nowMs,
+    nowMs,
   );
   if (!result.ok) {
     // The reason is logged, not returned, so probes learn nothing about the check.
@@ -60,18 +51,32 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
     return forbidden();
   }
 
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    return json({ error: "method-not-allowed" }, 405);
+  const read = request.method === "GET" || request.method === "HEAD";
+  if (!read) {
+    if (request.method !== "POST" && request.method !== "DELETE") return json({ error: "method-not-allowed" }, 405);
+    // The login is a cookie, which the browser attaches to requests made by any site.
+    // A change must therefore come from the dashboard's own page: other sites cannot
+    // set this Origin, and cannot send the custom header without a preflight that
+    // this Worker never approves.
+    if (request.headers.get("origin") !== `https://${env.PORTICO_HOSTNAME}` || request.headers.get("x-portico-request") !== "1") {
+      return forbidden();
+    }
   }
-  if (url.pathname === "/api/me") {
-    return json({
-      email: result.identity.email,
-      version: env.PORTICO_VERSION,
-      apiTokenReady: Boolean(env.CF_API_TOKEN),
-    });
+
+  const path = url.pathname;
+  if (read) {
+    if (path === "/api/me") {
+      return json({ email: result.identity.email, version: env.PORTICO_VERSION, apiTokenReady: Boolean(env.CF_API_TOKEN) });
+    }
+    if (path === "/api/machines") return listMachines(env.DB);
+    if (path === "/" || path === "/index.html") return respond(deps.dashboardHtml, 200, "text/html; charset=utf-8");
+    return json({ error: "not-found" }, 404);
   }
-  if (url.pathname === "/" || url.pathname === "/index.html") {
-    return respond(deps.dashboardHtml, 200, "text/html; charset=utf-8");
-  }
+
+  if (request.method === "POST" && path === "/api/pairing-codes") return createPairingCode(env.DB, nowMs);
+  const approve = /^\/api\/machines\/([^/]+)\/approve$/.exec(path);
+  if (request.method === "POST" && approve) return approveMachine(env.DB, approve[1]!, nowMs);
+  const machine = /^\/api\/machines\/([^/]+)$/.exec(path);
+  if (request.method === "DELETE" && machine) return removeMachine(env.DB, machine[1]!);
   return json({ error: "not-found" }, 404);
 }

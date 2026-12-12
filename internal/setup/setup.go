@@ -17,8 +17,7 @@ import (
 	"github.com/blackkspydo/portico/internal/cf"
 )
 
-// Scopes are the Cloudflare permissions setup asks for at login. They cover this step
-// only; later steps that manage tunnels will ask for more when they exist.
+// Scopes are the Cloudflare permissions setup asks for at login.
 var Scopes = []string{
 	"user-details.read",
 	"account-settings.read",
@@ -29,6 +28,13 @@ var Scopes = []string{
 	"d1.write",
 	"access.write",
 	"access-acct.read",
+	// To create the narrow token the dashboard Worker keeps for itself. Cloudflare only
+	// lets a login hand out permissions it holds, so the token's own four are asked for too.
+	"account-api-tokens.write",
+	"argotunnel.write",
+	"dns.write",
+	"ssl-and-certificates.write",
+	"zone-waf.write",
 }
 
 type Options struct {
@@ -119,6 +125,13 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 	// record saves a just-created resource. If that fails the resource exists with no
 	// record of it, so the error has to name it for the user to remove by hand.
 	record := func(what, id string) error {
+		if id == "" {
+			// Recording that something is gone, not that something was made.
+			if err := save(); err != nil {
+				return fmt.Errorf("could not update %s: %w", opts.StatePath, err)
+			}
+			return nil
+		}
 		if err := save(); err != nil {
 			return fmt.Errorf("created %s (%s) in Cloudflare but could not record it in %s: %w. Remove it in the Cloudflare dashboard before trying again", what, id, opts.StatePath, err)
 		}
@@ -187,6 +200,7 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 	app := cf.AccessApp{
 		Name:               "Portico dashboard (" + opts.Name + ")",
 		Domain:             opts.Hostname,
+		SelfHostedDomains:  []string{opts.Hostname},
 		Type:               "self_hosted",
 		SessionDuration:    "24h",
 		AppLauncherVisible: true,
@@ -211,11 +225,14 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
-	if stored.Domain != opts.Hostname || stored.Audience == "" || len(stored.Policies) != 1 || stored.Policies[0].ID != state.AccessPolicyID {
+	if stored.Domain != opts.Hostname || !coversOnly(stored, opts.Hostname) || stored.Audience == "" || len(stored.Policies) != 1 || stored.Policies[0].ID != state.AccessPolicyID {
 		return nil, errors.New("the login protection Cloudflare stored does not match what was requested; nothing was published")
 	}
 	state.AccessAudience = stored.Audience
 	if err := save(); err != nil {
+		return nil, err
+	}
+	if err := in.ensureAgentPath(ctx, opts, state, record); err != nil {
 		return nil, err
 	}
 
@@ -249,6 +266,9 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 		// The Worker refuses every hostname but its own, so this is a second lock, not the only one.
 		in.say("  Note: could not switch off the workers.dev address (%v). The dashboard still only answers on %s.", err, opts.Hostname)
 	}
+	if err := in.ensureWorkerToken(ctx, state, record); err != nil {
+		return nil, err
+	}
 
 	// --- Hostname, last ---
 	if state.WorkerDomainID == "" {
@@ -274,6 +294,103 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 	return state, nil
 }
 
+// AgentPath is the only part of the dashboard's address that skips the login. Machines
+// cannot log in through a browser, so the Worker checks a signature on each request there.
+const AgentPath = "/agent"
+
+// ensureAgentPath exempts AgentPath from the login. The exemption is a separate, narrower
+// login rule; Cloudflare applies the most specific rule that matches a request.
+func (in *Installer) ensureAgentPath(ctx context.Context, opts Options, state *State, record func(what, id string) error) error {
+	accountID := state.AccountID
+	policy := cf.BypassPolicy("Portico machines (" + opts.Name + ")")
+	if state.AgentPolicyID == "" {
+		created, err := in.CF.CreateAccessPolicy(ctx, accountID, policy)
+		if err != nil {
+			return err
+		}
+		state.AgentPolicyID = created.ID
+		if err := record("the machine policy", created.ID); err != nil {
+			return err
+		}
+	} else if err := in.CF.UpdateAccessPolicy(ctx, accountID, state.AgentPolicyID, policy); err != nil {
+		return err
+	}
+	app := cf.AccessApp{
+		Name:              "Portico machines (" + opts.Name + ")",
+		Domain:            opts.Hostname + AgentPath,
+		SelfHostedDomains: []string{opts.Hostname + AgentPath},
+		Type:              "self_hosted",
+		Policies:          []cf.AccessPolicyRef{{ID: state.AgentPolicyID, Precedence: 1}},
+	}
+	created := false
+	if state.AgentAppID == "" {
+		// A run that stopped between creating this rule and recording it leaves it behind
+		// with nothing pointing at it. The address is this install's (its login rule is
+		// recorded by now), so a rule on its agent path under this install's name is that one.
+		apps, err := in.CF.AccessApps(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		for _, existing := range apps {
+			if strings.EqualFold(existing.Domain, app.Domain) && existing.Name == app.Name {
+				state.AgentAppID = existing.ID
+				if err := record("the machine rule", existing.ID); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	if state.AgentAppID == "" {
+		made, err := in.CF.CreateAccessApp(ctx, accountID, app)
+		if err != nil {
+			return err
+		}
+		state.AgentAppID, created = made.ID, true
+		if err := record("the machine rule", made.ID); err != nil {
+			return err
+		}
+	} else if _, err := in.CF.UpdateAccessApp(ctx, accountID, state.AgentAppID, app); err != nil {
+		return err
+	}
+	// The exemption must cover the agent path and nothing wider, under the machine policy only.
+	stored, err := in.CF.GetAccessApp(ctx, accountID, state.AgentAppID)
+	if err != nil {
+		return err
+	}
+	var problem error
+	switch {
+	case stored.Domain != app.Domain || !coversOnly(stored, app.Domain):
+		problem = fmt.Errorf("the login exemption Cloudflare stored covers %q %q instead of only %s; nothing was published", stored.Domain, stored.SelfHostedDomains, app.Domain)
+	case len(stored.Policies) != 1 || stored.Policies[0].ID != state.AgentPolicyID:
+		problem = errors.New("the login exemption Cloudflare stored does not use the machine policy alone; nothing was published")
+	}
+	if problem != nil {
+		if created {
+			// Do not leave a wrong exemption standing.
+			if delErr := in.CF.DeleteAccessApp(ctx, accountID, state.AgentAppID); delErr != nil && !cf.IsStatus(delErr, http.StatusNotFound) {
+				return fmt.Errorf("%w. Removing it failed too (%v): delete the login rule %q in the Cloudflare dashboard", problem, delErr, app.Name)
+			}
+			state.AgentAppID = ""
+			if err := record("nothing", ""); err != nil {
+				return err
+			}
+		}
+		return problem
+	}
+	return nil
+}
+
+// coversOnly reports whether a stored login rule covers want and no other address.
+func coversOnly(app cf.AccessApp, want string) bool {
+	for _, domain := range app.SelfHostedDomains {
+		if domain != want {
+			return false
+		}
+	}
+	return true
+}
+
 // preflight refuses to touch anything that exists but was not created by this install.
 func (in *Installer) preflight(ctx context.Context, accountID string, opts Options, state *State) error {
 	foreign := func(what string) error {
@@ -295,14 +412,28 @@ func (in *Installer) preflight(ctx context.Context, accountID string, opts Optio
 			return foreign("a Worker address for " + opts.Hostname)
 		}
 	}
-	if state.AccessAppID == "" {
-		apps, err := in.CF.AccessApps(ctx, accountID)
-		if err != nil {
-			return err
+	// Checked on every run, not only the first: a rule added later under this address
+	// could exempt part of the dashboard from its login.
+	apps, err := in.CF.AccessApps(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	machineRule := "Portico machines (" + opts.Name + ")"
+	for _, app := range apps {
+		if app.ID == state.AccessAppID || app.ID == state.AgentAppID {
+			continue
 		}
-		for _, app := range apps {
-			if strings.EqualFold(strings.TrimSuffix(app.Domain, "/"), opts.Hostname) {
+		// A rule can cover more addresses than its main one.
+		for _, covered := range append([]string{app.Domain}, app.SelfHostedDomains...) {
+			domain := strings.ToLower(strings.TrimSuffix(covered, "/"))
+			switch {
+			case domain == opts.Hostname:
 				return foreign("a login rule for " + opts.Hostname)
+			case state.AccessAppID != "" && domain == opts.Hostname+AgentPath && app.Name == machineRule:
+				// This install's own rule from a run that stopped before recording it.
+				// ensureAgentPath picks it up.
+			case strings.HasPrefix(domain, opts.Hostname+"/"):
+				return foreign("a login rule for " + covered)
 			}
 		}
 	}
@@ -352,6 +483,7 @@ func (in *Installer) waitForGate(ctx context.Context, zone, hostname, teamDomain
 			last = err.Error()
 		case status == http.StatusFound && locationHost(location) == teamDomain:
 			in.say("  Login page is live.")
+			in.checkAgentPath(ctx, probe, hostname)
 			return nil
 		case status >= 200 && status < 300:
 			// The Worker rejects requests without a valid login token, so this should be
@@ -365,6 +497,22 @@ func (in *Installer) waitForGate(ctx context.Context, zone, hostname, teamDomain
 		}
 		if err := in.Wait(ctx, 5*time.Second); err != nil {
 			return err
+		}
+	}
+}
+
+// checkAgentPath looks for the Worker's own answer on the agent path. A redirect there
+// means the login exemption is not in effect yet. That is safe, so it is only reported.
+func (in *Installer) checkAgentPath(ctx context.Context, probe Probe, hostname string) {
+	for attempt := 0; ; attempt++ {
+		// A GET is not something the endpoint accepts, so the Worker itself answers 405.
+		status, _, err := probe(ctx, "https://"+hostname+AgentPath+"/hello")
+		if err == nil && status == http.StatusMethodNotAllowed {
+			return
+		}
+		if attempt == 5 || in.Wait(ctx, 5*time.Second) != nil {
+			in.say("  Note: machines cannot reach %s%s/ yet. If `portico agent pair` is asked for a login a few minutes from now, run `portico init` again.", hostname, AgentPath)
+			return
 		}
 	}
 }
@@ -397,8 +545,11 @@ func (in *Installer) Uninstall(ctx context.Context, statePath string, purgeData 
 	}{
 		{"address " + state.Hostname, &state.WorkerDomainID, func(id string) error { return in.CF.DetachWorkerDomain(ctx, state.AccountID, id) }},
 		{"dashboard Worker", &state.WorkerName, func(id string) error { return in.CF.DeleteWorker(ctx, state.AccountID, id) }},
+		{"machine rule", &state.AgentAppID, func(id string) error { return in.CF.DeleteAccessApp(ctx, state.AccountID, id) }},
+		{"machine policy", &state.AgentPolicyID, func(id string) error { return in.CF.DeleteAccessPolicy(ctx, state.AccountID, id) }},
 		{"login rule", &state.AccessAppID, func(id string) error { return in.CF.DeleteAccessApp(ctx, state.AccountID, id) }},
 		{"login policy", &state.AccessPolicyID, func(id string) error { return in.CF.DeleteAccessPolicy(ctx, state.AccountID, id) }},
+		{"dashboard's Cloudflare token", &state.APITokenID, func(id string) error { return in.CF.DeleteAccountToken(ctx, state.AccountID, id) }},
 	}
 	if purgeData {
 		steps = append(steps, struct {

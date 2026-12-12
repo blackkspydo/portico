@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/blackkspydo/portico/internal/agent"
 	"github.com/blackkspydo/portico/internal/cf"
 	"github.com/blackkspydo/portico/internal/oauth"
 	"github.com/blackkspydo/portico/internal/setup"
@@ -35,6 +36,7 @@ const usage = `Portico: private access to the web services on your own machines.
 Usage:
   portico init        Set up Portico in your Cloudflare account, or update it
   portico uninstall   Remove what init created
+  portico agent       Add this machine to your dashboard, or check on it
   portico version     Print the version
 
 Run "portico <command> -h" for a command's options.
@@ -59,6 +61,8 @@ func run(ctx context.Context, args []string) error {
 		return runInit(ctx, args[1:])
 	case "uninstall":
 		return runUninstall(ctx, args[1:])
+	case "agent":
+		return runAgent(ctx, args[1:])
 	case "version", "--version", "-v":
 		fmt.Println(version)
 		return nil
@@ -167,6 +171,9 @@ func runInit(ctx context.Context, args []string) error {
 	domain := fs.String("domain", "", "the Cloudflare domain to use, e.g. example.com")
 	hostname := fs.String("hostname", "", "dashboard address (default: portico.<domain>)")
 	email := fs.String("email", "", "the only email allowed to open the dashboard (default: your Cloudflare login)")
+	noMachine := fs.Bool("no-machine", false, "do not add this computer to the machine list")
+	machineName := fs.String("machine-name", "", "what to call this computer in the machine list (default: its hostname)")
+	identityPath := identityFlag(fs)
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -215,7 +222,8 @@ func runInit(ctx context.Context, args []string) error {
 		*hostname = "portico." + zone.Name
 	}
 
-	state, err := setup.NewInstaller(sess.client, out).Init(ctx, setup.Options{
+	installer := setup.NewInstaller(sess.client, out)
+	state, err := installer.Init(ctx, setup.Options{
 		Name:       common.name,
 		Zone:       zone,
 		Hostname:   *hostname,
@@ -223,6 +231,12 @@ func runInit(ctx context.Context, args []string) error {
 		Version:    version,
 		StatePath:  statePath,
 	})
+	if state != nil && !*noMachine && (err == nil || errors.Is(err, setup.ErrNotConfirmed)) {
+		// Never fatal: the dashboard is up either way, and `portico agent pair` still works.
+		if addErr := addThisMachine(ctx, installer, state, *identityPath, *machineName); addErr != nil {
+			fmt.Fprintf(out, "  Note: this computer was not added to the machine list (%v).\n", addErr)
+		}
+	}
 	if errors.Is(err, setup.ErrNotConfirmed) {
 		fmt.Fprintf(out, "\nPortico is set up, but %v.\nA new address can take a few minutes. Then open https://%s and check that it asks you to log in.\n", err, state.Hostname)
 		return nil
@@ -234,10 +248,23 @@ func runInit(ctx context.Context, args []string) error {
 	return nil
 }
 
+func addThisMachine(ctx context.Context, installer *setup.Installer, state *setup.State, identityPath, name string) error {
+	path, err := resolveIdentity(identityPath)
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		host, _ := os.Hostname()
+		name = agent.CleanName(host)
+	}
+	return installer.AddThisMachine(ctx, state, path, name)
+}
+
 func runUninstall(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	common := addCommon(fs)
 	purge := fs.Bool("purge-data", false, "also delete the database")
+	identityPath := identityFlag(fs)
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -251,8 +278,18 @@ func runUninstall(ctx context.Context, args []string) error {
 		return err
 	}
 	defer sess.close()
+	before, err := setup.LoadState(statePath)
+	if err != nil {
+		return err
+	}
 	if err := setup.NewInstaller(sess.client, out).Uninstall(ctx, statePath, *purge); err != nil {
 		return err
+	}
+	if *purge && before != nil && before.Hostname != "" {
+		// The machine list went with the database, so this computer's key means nothing now.
+		if path, err := resolveIdentity(*identityPath); err == nil {
+			setup.ForgetThisMachine(path, before.Hostname)
+		}
 	}
 	fmt.Fprintln(out, "Done.")
 	return nil

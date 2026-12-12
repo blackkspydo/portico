@@ -76,11 +76,15 @@ service with another person by email.
 2. **The firewall rule always checks for revoked certificates,** not only for a verified one.
 3. **The agent owns its tunnel configuration.** The dashboard can only enable services the agent
    discovered on that machine. Other devices on the home network need an opt-in in a local config file.
-4. **Pairing uses a single-use code and an approval click.** No secrets in shell command lines.
-5. **Agent requests are signed** over method, path, body, timestamp and nonce, with replay protection.
-6. **The Worker gets no Cloudflare API token until it needs one.** `init` mints none. When tunnel
-   management arrives, the token is limited to tunnels, DNS, certificates, firewall rules and Access
-   for one domain.
+4. **Pairing uses a single-use code and an approval click.** The code only puts a machine on the
+   list as pending; the owner approves it after comparing a key fingerprint shown on both sides. The
+   code is typed at a prompt, never passed on a command line.
+5. **Agent requests are signed** with the machine's Ed25519 key over purpose, method, hostname, path,
+   machine, timestamp, nonce and body, with replay protection. `/agent/` is the only path exempt from
+   the login, and nothing there trusts a login.
+6. **The Worker's Cloudflare API token is narrow.** Tunnels for the account; DNS, certificates and
+   firewall rules for one domain. It cannot edit login rules, including the one in front of the
+   dashboard. Only the Worker holds its value.
 7. **OAuth is for setup and upgrade only.** Existing installs keep working if the project's OAuth client goes away.
 8. **Releases are signed.** The installer verifies checksums.
 
@@ -96,10 +100,13 @@ service with another person by email.
   address, and clean removal. Unauthenticated requests are redirected to the login page.
 - The browser login works end to end: consent, deploy with the requested permissions (DNS write
   is not needed to attach the dashboard address), and handing the permission back.
+- Pairing runs end to end on Cloudflare: the login exemption covers `/agent/` only, a code works
+  once, and a machine is refused as soon as it is removed.
+- The browser login can create the dashboard's own API token, as long as the login itself holds
+  every permission the token gets. One-click setup therefore needs no pasted token.
 
 ## Not yet verified
 
-- Whether a login granted through OAuth can mint an API token.
 - Onboarding on a brand-new Cloudflare account. Reports say Zero Trust needs a payment card and a
   manual setup step even on the free plan.
 - Installing a certificate on iOS and Android from a browser download.
@@ -109,8 +116,9 @@ service with another person by email.
 ## Milestones
 
 1. **One machine, one service, certificate route.**
-   `portico init` (login, pick domain, deploy Worker and dashboard) is done. Remaining: pair a machine
-   with a code, add a service by hand, create a per-device certificate, open the private URL.
+   Done: `portico init` (login, pick domain, deploy Worker and dashboard), and pairing a machine with
+   a code (`portico agent pair`, approve in the dashboard). Remaining: the agent runs a tunnel, add a
+   service by hand, create a per-device certificate, open the private URL.
 2. **Discovery and device sharing.** Agent reports listening web ports and Docker containers. QR flow
    for adding devices. Shared certificates. Revoke and replace.
 3. **Sharing with people.** Share by email with a one-time code, public link with expiry, quick

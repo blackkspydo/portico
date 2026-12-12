@@ -64,8 +64,10 @@ test("nothing is served without a valid owner login", async () => {
   }
 });
 
-test("only reads are allowed, and unknown paths are not found", async () => {
+test("unknown methods and paths are refused", async () => {
   const token = await sign(key, goodClaims());
-  assert.equal((await call("/api/me", { token, method: "POST" })).status, 405);
+  assert.equal((await call("/api/me", { token, method: "PUT" })).status, 405);
+  // A change without the dashboard's own origin is refused before it is even routed.
+  assert.equal((await call("/api/me", { token, method: "POST" })).status, 403);
   assert.equal((await call("/nope", { token })).status, 404);
 });
