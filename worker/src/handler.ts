@@ -1,7 +1,9 @@
 import { verifyAccessToken, type KeyFetcher } from "./access.ts";
-import { forbidden, json, respond } from "./http.ts";
+import { approveRequest, createDevice, createInvite, handleJoin, refuseRequest, revokeDevice, script } from "./devices.ts";
+import { forbidden, json, readBody, respond } from "./http.ts";
 import { cloudflareClient, type Fetcher } from "./cloudflare.ts";
-import { approveMachine, createPairingCode, handleAgent, listMachines, removeMachine, type Context } from "./machines.ts";
+import { approveMachine, cleanUpTunnels, createPairingCode, handleAgent, listMachines, removeMachine, type Context } from "./machines.ts";
+import { createService, fullState, maintain, removeService, setServiceAccess } from "./services.ts";
 
 export interface Env {
   DB: D1Database;
@@ -14,10 +16,16 @@ export interface Env {
   /** Narrow Cloudflare API token. Absent when setup could not create one. */
   CF_API_TOKEN?: string;
   CF_ACCOUNT_ID?: string;
+  /** The domain services get addresses under, and its ID at Cloudflare. */
+  CF_ZONE_ID?: string;
+  PORTICO_DOMAIN?: string;
 }
 
 export interface Deps {
   dashboardHtml: string;
+  /** The page a new device opens, and the script both pages use to make certificates. */
+  joinHtml?: string;
+  enrolJs?: string;
   fetchKeys?: KeyFetcher;
   nowMs?: number;
   /** Replaces calls to the Cloudflare API in tests. */
@@ -33,21 +41,14 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
   if (!env.PORTICO_HOSTNAME || url.hostname !== env.PORTICO_HOSTNAME || url.protocol !== "https:") return forbidden();
 
   // Machines cannot log in through a browser, so /agent/ is let past the login and
-  // checks a signature on every request instead. Nothing else is ever served from here,
-  // and nothing under /agent/ trusts a login.
-  const ctx: Context = {
-    db: env.DB,
-    host: env.PORTICO_HOSTNAME,
-    nowMs,
-    // Without the install's ID tunnels could not be told apart from anyone else's, so
-    // none are made.
-    cloudflare:
-      env.CF_API_TOKEN && env.CF_ACCOUNT_ID && env.PORTICO_INSTALL_ID
-        ? cloudflareClient(env.CF_API_TOKEN, env.CF_ACCOUNT_ID, deps.cloudflareFetch)
-        : null,
-    installId: env.PORTICO_INSTALL_ID ?? "",
-  };
+  // checks a signature on every request instead. A new device cannot log in either, so
+  // /join/ is let past too and checks a single-use code, then waits for the owner.
+  // Nothing else is served without a login, and nothing on these two paths trusts one.
+  const ctx = context(env, nowMs, deps.cloudflareFetch);
   if (url.pathname.startsWith("/agent/")) return handleAgent(request, ctx);
+  if (url.pathname === "/join" || url.pathname.startsWith("/join/")) {
+    return handleJoin(request, ctx, { joinHtml: deps.joinHtml ?? "", enrolJs: deps.enrolJs ?? "" });
+  }
 
   const result = await verifyAccessToken(
     request.headers.get("cf-access-jwt-assertion"),
@@ -85,14 +86,67 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
       return json({ email: result.identity.email, version: env.PORTICO_VERSION, apiTokenReady: ctx.cloudflare !== null });
     }
     if (path === "/api/machines") return listMachines(ctx);
+    if (path === "/api/state") return fullState(ctx, result.identity.email, env.PORTICO_VERSION);
+    if (path === "/assets/enrol.js") return script(deps.enrolJs ?? "");
     if (path === "/" || path === "/index.html") return respond(deps.dashboardHtml, 200, "text/html; charset=utf-8");
     return json({ error: "not-found" }, 404);
   }
 
-  if (request.method === "POST" && path === "/api/pairing-codes") return createPairingCode(env.DB, nowMs);
+  const post = request.method === "POST";
+  const remove = request.method === "DELETE";
+  if (post && path === "/api/pairing-codes") return createPairingCode(env.DB, nowMs);
   const approve = /^\/api\/machines\/([^/]+)\/approve$/.exec(path);
-  if (request.method === "POST" && approve) return approveMachine(env.DB, approve[1]!, nowMs);
+  if (post && approve) return approveMachine(env.DB, approve[1]!, nowMs);
   const machine = /^\/api\/machines\/([^/]+)$/.exec(path);
-  if (request.method === "DELETE" && machine) return removeMachine(ctx, machine[1]!);
+  if (remove && machine) return removeMachine(ctx, machine[1]!);
+
+  const service = /^\/api\/services\/([^/]+)$/.exec(path);
+  if (remove && service) return removeService(ctx, service[1]!);
+  const device = /^\/api\/devices\/([^/]+)$/.exec(path);
+  if (remove && device) return revokeDevice(ctx, device[1]!);
+  const deviceRequest = /^\/api\/device-requests\/([^/]+)$/.exec(path);
+  if (remove && deviceRequest) return refuseRequest(ctx, deviceRequest[1]!);
+  const approveDevice = /^\/api\/device-requests\/([^/]+)\/approve$/.exec(path);
+  if (post && approveDevice) return approveRequest(ctx, approveDevice[1]!);
+  if (post && path === "/api/device-invites") return createInvite(ctx);
+
+  const access = /^\/api\/services\/([^/]+)\/access$/.exec(path);
+  if (post && (path === "/api/services" || path === "/api/devices" || access)) {
+    const body = await readBody(request);
+    if (!body) return json({ error: "too-large" }, 413);
+    if (access) return setServiceAccess(ctx, access[1]!, body);
+    return path === "/api/services" ? createService(ctx, body) : createDevice(ctx, body);
+  }
   return json({ error: "not-found" }, 404);
+}
+
+function context(env: Env, nowMs: number, cloudflareFetch?: Fetcher): Context {
+  return {
+    db: env.DB,
+    host: env.PORTICO_HOSTNAME,
+    nowMs,
+    // Without the install's ID tunnels could not be told apart from anyone else's, so
+    // none are made.
+    cloudflare:
+      env.CF_API_TOKEN && env.CF_ACCOUNT_ID && env.PORTICO_INSTALL_ID
+        ? cloudflareClient(env.CF_API_TOKEN, env.CF_ACCOUNT_ID, env.CF_ZONE_ID, cloudflareFetch)
+        : null,
+    installId: env.PORTICO_INSTALL_ID ?? "",
+    domain: env.CF_ZONE_ID ? (env.PORTICO_DOMAIN ?? "") : "",
+  };
+}
+
+/** Runs on a timer: public links that have run out turn private, and unfinished removals are finished. */
+export async function tick(env: Env, deps: Pick<Deps, "nowMs" | "cloudflareFetch"> = {}): Promise<void> {
+  if (!env.PORTICO_HOSTNAME) return;
+  const ctx = context(env, deps.nowMs ?? Date.now(), deps.cloudflareFetch);
+  await maintain(ctx);
+  await cleanUpTunnels(ctx);
+  const now = Math.floor(ctx.nowMs / 1000);
+  await ctx.db.batch([
+    ctx.db.prepare("DELETE FROM agent_nonces WHERE expires_at <= ?1").bind(now),
+    ctx.db.prepare("DELETE FROM pairing_codes WHERE expires_at <= ?1").bind(now),
+    ctx.db.prepare("DELETE FROM device_invites WHERE expires_at <= ?1").bind(now),
+    ctx.db.prepare("DELETE FROM device_requests WHERE expires_at <= ?1").bind(now),
+  ]);
 }

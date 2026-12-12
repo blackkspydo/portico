@@ -1,0 +1,75 @@
+# Builds a release: one static binary per platform, an archive of each, and checksums.txt.
+#
+# scripts/install.sh downloads these archives by name, so the names carry no version:
+# "portico_linux_arm64.tar.gz" is the same name in every release, and
+# https://github.com/blackkspydo/portico/releases/latest/download/<name> always works.
+# If you change archives.name_template, change scripts/install.sh to match.
+#
+# Try it without publishing anything:
+#   goreleaser release --snapshot --clean --skip=publish
+version: 2
+
+project_name: portico
+
+builds:
+  - id: portico
+    main: ./cmd/portico
+    binary: portico
+    env:
+      # No C library is linked in, so one file runs on any machine of its kind.
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+      - arm
+    goarm:
+      - "7"
+    ignore:
+      # 32-bit ARM is for Linux boards such as older Raspberry Pis.
+      - goos: darwin
+        goarch: arm
+      - goos: windows
+        goarch: arm
+
+archives:
+  - id: portico
+    ids:
+      - portico
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "portico_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-dev"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  # A tag such as v1.2.0-rc.1 is published as a pre-release, which "latest" skips.
+  prerelease: auto

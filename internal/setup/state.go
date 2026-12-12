@@ -33,6 +33,8 @@ type State struct {
 	// The agent path is exempt from the login: machines sign their requests instead.
 	AgentPolicyID string `json:"agent_policy_id,omitempty"`
 	AgentAppID    string `json:"agent_app_id,omitempty"`
+	// JoinAppID is the login exemption for the page a new device opens.
+	JoinAppID string `json:"join_app_id,omitempty"`
 	// The rule that caps how fast strangers may call the agent path.
 	RateLimitRulesetID string `json:"rate_limit_ruleset_id,omitempty"`
 	RateLimitRuleID    string `json:"rate_limit_rule_id,omitempty"`

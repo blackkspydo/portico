@@ -101,7 +101,7 @@ func (in *Installer) AddThisMachine(ctx context.Context, state *State, identityP
 			return err
 		}
 	}
-	in.say("This computer is on your machine list as %q.", id.Name)
+	in.say("This computer is on your list of machines as %q.", id.Name)
 	return nil
 }
 

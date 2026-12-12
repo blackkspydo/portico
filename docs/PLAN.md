@@ -35,8 +35,11 @@ Browser + login         ──────►  Access (login page)              
 | Piece | Built with | Job |
 |---|---|---|
 | `portico` binary | Go | Setup tool on the user's computer; agent on each machine |
-| Dashboard | React + TypeScript | Machines, discovered services, toggles, share, add device |
+| Dashboard | Two plain HTML pages, no framework | Machines, discovered services, private or public, add device |
 | Worker API | Cloudflare Worker + D1 | Pairs machines, signs certificates, calls the Cloudflare API |
+| Enrolment script | TypeScript in the browser | Makes a device's key and packs its certificate into an installable file |
+
+`docs/API.md` is the contract between the pages and the Worker.
 
 The dashboard and Worker are compiled at release time and embedded in the Go binary. Setup uploads them
 through Cloudflare's API, so users never need Node.js or `wrangler`.
@@ -71,13 +74,26 @@ service with another person by email.
 
 ## Security rules
 
-1. **Gate first, address second.** Create the firewall rule or Access rule before the DNS record. In
-   testing a new firewall rule took 8 to 16 seconds to take effect.
-2. **The firewall rule always checks for revoked certificates,** not only for a verified one.
+1. **Gate first, address last.** The firewall rule is written before anything else. The DNS record
+   is made only after the rule has had 30 seconds to take effect (it took 8 to 16 in testing) and
+   after the machine has reported that its tunnel sends that hostname to the port the owner chose.
+   So an address never leads to an unprotected service, nor to whatever the machine served under
+   that name before.
+2. **The firewall rule lists each device's certificate by fingerprint** and checks for revoked
+   ones. A certificate signed by the same Cloudflare authority for another purpose opens nothing,
+   and neither does one that was signed but never recorded. Revoking a device removes it from the
+   rule and revokes the certificate; either alone shuts it out. The rule is kept first in the
+   domain's list. Its size (4,096 characters) limits how many addresses and devices fit together:
+   roughly 30 devices with 30 private-capable services.
 3. **The agent owns its tunnel configuration.** Tunnels are created as locally managed: the machine
    invents the tunnel's secret (the dashboard stores only a hash) and a file on the machine decides
-   what the tunnel serves. The dashboard can only enable services the agent discovered on that
-   machine. Other devices on the home network need an opt-in in a local config file.
+   what the tunnel serves. The dashboard asks; the agent decides. It only ever forwards to its own
+   `localhost`, never to its own tunnel's status port, and `--only-ports` narrows that to a fixed
+   list. It never forwards to other devices on the home network. A timed public service carries its
+   end time, and the machine stops serving it then even if the dashboard cannot be reached.
+   Accepted risk: by default any localhost port can be asked for, so whoever controls the owner's
+   Cloudflare account can expose a local admin page. `--only-ports` is the answer for machines
+   where that matters.
    Open question: whether someone holding the dashboard's token could switch a tunnel to remote
    management and push their own configuration to a running `cloudflared`. Cloudflare's documents
    do not say.
@@ -90,8 +106,17 @@ service with another person by email.
 6. **The Worker's Cloudflare API token is narrow.** Tunnels for the account; DNS, certificates and
    firewall rules for one domain. It cannot edit login rules, including the one in front of the
    dashboard. Only the Worker holds its value.
-7. **OAuth is for setup and upgrade only.** Existing installs keep working if the project's OAuth client goes away.
-8. **Releases are signed.** The installer verifies checksums.
+7. **A private service is closed until proven protected.** Every change is written to the database
+   together with a counter that says the rule is behind; the rule is rewritten until it has caught
+   up, on every look at the dashboard and on a timer. A private service gets no address, and its
+   machine is not told to serve it, until Cloudflare has confirmed the firewall rule that covers
+   it. A public service turned private (by the owner or by its time running out) loses its address
+   first and gets it back behind the rule. A failure half way leaves a service closed, never open,
+   and the dashboard says when a removal or revocation is not yet confirmed.
+8. **A new device proves itself twice.** It needs a single-use code from the owner to ask, and the
+   owner approves after comparing a code derived from the device's own certificate request.
+9. **OAuth is for setup and upgrade only.** Existing installs keep working if the project's OAuth client goes away.
+10. **Releases are signed.** The installer verifies checksums.
 
 ## Verified by test (December 2026, free-plan domain)
 
@@ -114,28 +139,65 @@ service with another person by email.
 - A deleted tunnel is cut off by Cloudflare at once, but `cloudflared` does not notice and keeps
   running. The agent therefore asks the dashboard every few minutes and stops when it was removed.
 - A rate limiting rule on `/agent/` can be created on the free plan (20 requests per 10 seconds).
+- Services run end to end: the agent discovers local web apps and reports them; a private service
+  answers 403 without a certificate and 200 with a device certificate; a self-made certificate is
+  refused; a revoked device is refused about 24 seconds later; a public service opens to anyone
+  and turns private again when its time is up; removing a service removes its address.
+- A device certificate made by the enrolment script (2048-bit RSA key, PKCS#12 with Triple DES)
+  is accepted by OpenSSL, by curl, and by macOS's keychain importer.
+- A new device can join through the page that needs no login: single-use code, matching code on
+  both sides, certificate only after the owner approves.
+- `portico uninstall --purge-data` removes service addresses, the private rule, the certificate
+  hostnames it added, and revokes the device certificates.
+- Cloudflare's database can report an error for a write that succeeded. Code that issues a
+  certificate or creates a service treats a failed write as "unknown" and cleans up both ways.
+
+Checked again on 13 December 2026 against the final build, on a throwaway install that was removed afterwards:
+
+- A private service answers 403 without a certificate and 200 with a device's certificate; a
+  certificate signed by the same Cloudflare authority but not recorded as a device gets 403; a
+  hostname written in capitals does not get around the rule.
+- A new device's certificate works within seconds, and a revoked one is shut out within seconds.
+- A service made public for 90 seconds was open, then closed on time by its machine's check-in with
+  no timer involved, and came back as private.
+- `uninstall --purge-data` removed the address, the rule, the certificate, the tunnel and the
+  database, leaving nothing in the account or the domain.
+- Changing what a machine serves restarts `cloudflared`, which interrupts its services for a few
+  seconds.
 
 ## Not yet verified
 
 - Onboarding on a brand-new Cloudflare account. Reports say Zero Trust needs a payment card and a
   manual setup step even on the free plan.
-- Installing a certificate on iOS and Android from a browser download.
+- Installing a certificate on iOS and Android from a browser download. The file formats follow
+  each platform's documentation (a configuration profile on iOS, PKCS#12 on Android), and nobody
+  has yet tapped through it on a real phone.
+- The dashboard's pages in a real browser behind the login. They were exercised against a local
+  stand-in for the API, and the API was exercised against Cloudflare, but not both together.
 - Readable names for services on the VPN route.
 - Whether an Access login page and long-lived connections behave well for Grafana and T3 Code on phones.
 
 ## Milestones
 
-1. **One machine, one service, certificate route.**
-   Done: `portico init` (login, pick domain, deploy Worker and dashboard), and pairing a machine with
-   a code (`portico agent pair`, approve in the dashboard), and a tunnel per machine kept running by
-   `portico agent run`. Remaining: add a service by hand, create a per-device certificate, open the
-   private URL. Also: run the agent as a system service, and download `cloudflared` when it is missing.
-2. **Discovery and device sharing.** Agent reports listening web ports and Docker containers. QR flow
-   for adding devices. Shared certificates. Revoke and replace.
-3. **Sharing with people.** Share by email with a one-time code, public link with expiry, quick
-   throwaway tunnels.
-4. **VPN route.** Configure enrolment, routes and split tunnelling for Cloudflare One Agent.
-5. **Release.** Verify the project domain, make the OAuth client public, signed builds, `portico upgrade`.
+1. **One machine, one service, certificate route.** Done.
+2. **Discovery and device sharing.** Done: the agent reports listening web apps and Docker
+   containers, new devices join by QR code or link, shared certificates, revoke.
+3. **Sharing with people.** Done: a public link, optionally for a set time. Not done: sharing with
+   named people by email. That needs a Cloudflare login rule per service, and the dashboard's token
+   is deliberately not allowed to edit login rules (rule 6); it wants its own design.
+4. **VPN route.** Not started. Configure enrolment, routes and split tunnelling for Cloudflare One Agent.
+5. **Release.** Build and release tooling is in the repository. Still to do by the owner: verify
+   the project domain with Cloudflare, make the OAuth client public, and tag a release.
+
+## Known gaps
+
+- Changing what a machine serves restarts its `cloudflared`, which drops open connections for a
+  second or two. `cloudflared` does not reread its configuration.
+- The schema is applied with `CREATE TABLE IF NOT EXISTS`. Adding a column to an existing table
+  will need a migration step that does not exist yet.
+- Every certificate opens every private service. Per-service access is not built.
+- The first firewall rule list of a domain is created with an unconditional write; two installs
+  racing on a brand-new domain could overwrite each other's first rule.
 
 ## Existing projects to study
 

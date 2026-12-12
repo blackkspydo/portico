@@ -46,8 +46,8 @@ func (in *Installer) ensureRateLimit(ctx context.Context, opts Options, state *S
 	rule := cf.Rule{
 		Ref:         rateLimitRef(state),
 		Description: "Portico: limit calls to the machine endpoints (" + opts.Name + ")",
-		// Everything the login exemption lets through, which includes "/agent" itself.
-		Expression: fmt.Sprintf(`(http.host eq %q and starts_with(http.request.uri.path, %q))`, opts.Hostname, AgentPath),
+		// Everything the login exemptions let through, which includes "/agent" itself.
+		Expression: fmt.Sprintf(`(http.host eq %q and (starts_with(http.request.uri.path, %q) or starts_with(http.request.uri.path, %q)))`, opts.Hostname, AgentPath, JoinPath),
 		Action:     "block",
 		Enabled:    true,
 		RateLimit: &cf.RateLimit{

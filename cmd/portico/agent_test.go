@@ -17,7 +17,7 @@ func TestPairWithNoCodeSendsNothing(t *testing.T) {
 		var out bytes.Buffer
 		// The address is unreachable on purpose: reaching for it would be a different error.
 		err := runAgentPair(context.Background(), []string{"--url", "https://portico.invalid", "--identity", path, "--name", "pi"}, strings.NewReader(input), &out)
-		if err == nil || err.Error() != "no code entered" {
+		if err == nil || err.Error() != "No pairing code was entered." {
 			t.Fatalf("input %q: got %v", input, err)
 		}
 	}

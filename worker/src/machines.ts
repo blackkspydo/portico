@@ -2,6 +2,7 @@ import { CLOCK_SKEW_SECONDS, hasFreshTimestamp, hasSigningHeaders, parsePublicKe
 import type { Cloudflare } from "./cloudflare.ts";
 import { bytesToBase64Url, fingerprint, randomHex, sha256Hex } from "./encoding.ts";
 import { json, parseJsonObject, readBody } from "./http.ts";
+import { agentSync, cleanUpServices } from "./services.ts";
 
 /** What every machine endpoint needs to do its work. */
 export interface Context {
@@ -11,6 +12,8 @@ export interface Context {
   nowMs: number;
   /** Null when setup could not give the dashboard its Cloudflare token. */
   cloudflare: Cloudflare | null;
+  /** The domain services get their addresses under. Empty on installs made before services. */
+  domain: string;
   /**
    * This install's random ID. Tunnels are named after it, so a tunnel carrying the name
    * is this install's and nobody else's.
@@ -63,6 +66,10 @@ const hashCode = (code: string) => sha256Hex(`portico-pairing-code-v1:${code}`);
 // --- Owner endpoints. The caller has already passed the login and owner checks. ---
 
 export async function listMachines(ctx: Context): Promise<Response> {
+  return json(await machineList(ctx));
+}
+
+export async function machineList(ctx: Context) {
   // Finish deleting the tunnels of removed machines, if any are still waiting.
   const cleanupPending = await cleanUpTunnels(ctx);
   const { results } = await ctx.db
@@ -87,7 +94,7 @@ export async function listMachines(ctx: Context): Promise<Response> {
     const status = statuses.get(tunnelId);
     return status === "healthy" || status === "degraded" ? "online" : "offline";
   };
-  return json({
+  return {
     cleanupPending,
     machines: results.map((row) => ({
       connection: connection(row.tunnel_id),
@@ -99,7 +106,7 @@ export async function listMachines(ctx: Context): Promise<Response> {
       approvedAt: row.approved_at,
       lastSeenAt: row.last_seen_at,
     })),
-  });
+  };
 }
 
 export async function createPairingCode(db: D1Database, nowMs: number): Promise<Response> {
@@ -140,8 +147,12 @@ export async function removeMachine(ctx: Context, id: string): Promise<Response>
     ctx.db.prepare("DELETE FROM machines WHERE id = ?1").bind(id),
     ctx.db.prepare("DELETE FROM agent_nonces WHERE machine_id = ?1").bind(id),
     ctx.db.prepare("UPDATE tunnels SET state = 'removing', op_id = NULL WHERE machine_id = ?1").bind(id),
+    // Its services go with it. Their addresses are taken down by the cleanup below.
+    ctx.db.prepare("UPDATE services SET state = 'removing', gated = 0 WHERE machine_id = ?1").bind(id),
+    ctx.db.prepare("DELETE FROM machine_reports WHERE machine_id = ?1").bind(id),
   ]);
   if (removed!.meta.changes !== 1) return json({ error: "not-found" }, 404);
+  await cleanUpServices(ctx);
   return json({ ok: true, cleanupPending: await cleanUpTunnels(ctx) });
 }
 
@@ -186,11 +197,15 @@ const clockError = (nowMs: number) => json({ error: "clock", now: Math.floor(now
 
 export async function handleAgent(request: Request, ctx: Context): Promise<Response> {
   const path = new URL(request.url).pathname;
-  if (path !== "/agent/pair" && path !== "/agent/hello" && path !== "/agent/tunnel") return json({ error: "not-found" }, 404);
+  if (path !== "/agent/pair" && path !== "/agent/hello" && path !== "/agent/tunnel" && path !== "/agent/sync") {
+    return json({ error: "not-found" }, 404);
+  }
   if (request.method !== "POST") return json({ error: "method-not-allowed" }, 405);
-  const body = await readBody(request);
+  // A check-in lists what the machine sees, so it may be longer than the others.
+  const body = await readBody(request, path === "/agent/sync" ? 48 * 1024 : undefined);
   if (!body) return json({ error: "too-large" }, 413);
   const { db, host, nowMs } = ctx;
+  if (path === "/agent/sync") return agentSync(request, body, ctx);
   if (path === "/agent/pair") return pair(request, body, db, host, nowMs);
   if (path === "/agent/hello") return hello(request, body, db, host, nowMs);
   return tunnel(request, body, ctx);

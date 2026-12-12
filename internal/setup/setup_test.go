@@ -46,6 +46,12 @@ type fakeCloudflare struct {
 	domains     map[string]string // id -> hostname
 	changes     []string
 	nextID      int
+
+	// What the dashboard's database lists, and what exists for it in the domain.
+	services  []map[string]any
+	devices   []map[string]any
+	certHosts []string
+	revoked   []string
 }
 
 func newFake() *fakeCloudflare {
@@ -165,7 +171,7 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var out []map[string]string
 		for _, name := range f.dnsRecords {
 			if name == r.URL.Query().Get("name") {
-				out = append(out, map[string]string{"id": "rec", "name": name})
+				out = append(out, map[string]string{"id": "rec-" + name, "name": name})
 			}
 		}
 		ok(out)
@@ -241,6 +247,10 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			f.machines[key]["status"] = "active"
 			rows = append(rows, f.machines[key])
+		case strings.HasPrefix(sql, "SELECT hostname, dns_record_id FROM services"):
+			rows = append(rows, f.services...)
+		case strings.HasPrefix(sql, "SELECT cert_id FROM devices"):
+			rows = append(rows, f.devices...)
 		case strings.HasPrefix(sql, "SELECT id FROM machines"):
 			if row, listed := f.machines[params[0].(string)]; listed {
 				rows = append(rows, row)
@@ -306,6 +316,37 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ok(map[string]any{"bindings": bindings})
 	case strings.HasSuffix(path, "/subdomain"):
 		f.changes = append(f.changes, "disable workers.dev")
+		ok(nil)
+	case strings.HasSuffix(path, "/schedules"):
+		f.changes = append(f.changes, "set timer")
+		ok(nil)
+	case strings.HasPrefix(path, "/zones/zone-1/dns_records/") && r.Method == http.MethodDelete:
+		kept := []string{}
+		for _, name := range f.dnsRecords {
+			if "rec-"+name != last {
+				kept = append(kept, name)
+			}
+		}
+		f.dnsRecords = kept
+		f.changes = append(f.changes, "delete record "+strings.TrimPrefix(last, "rec-"))
+		ok(nil)
+	case path == "/zones/zone-1/certificate_authorities/hostname_associations":
+		if r.Method == http.MethodPut {
+			f.certHosts = []string{}
+			for _, hostname := range body["hostnames"].([]any) {
+				f.certHosts = append(f.certHosts, hostname.(string))
+			}
+			f.changes = append(f.changes, "set certificate hostnames")
+		}
+		ok(map[string]any{"hostnames": f.certHosts})
+	case strings.HasPrefix(path, "/zones/zone-1/client_certificates/"):
+		if last == "cert-gone" {
+			// What Cloudflare says about a certificate that was revoked before.
+			fail(http.StatusBadRequest, "Certificate is already deleted.")
+			return
+		}
+		f.revoked = append(f.revoked, last)
+		f.changes = append(f.changes, "revoke certificate")
 		ok(nil)
 	case strings.HasPrefix(path, "/workers/scripts/") && r.Method == http.MethodPut:
 		if f.failUpload {
@@ -410,7 +451,7 @@ func TestInitPutsTheLoginGateUpBeforeTheAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "create database, create policy, create app, create policy, create app, create ruleset, upload worker, disable workers.dev, create token, set secret, attach domain"
+	want := "create database, create policy, create app, create policy, create app, create app, create ruleset, upload worker, disable workers.dev, set timer, create token, set secret, attach domain"
 	if h.changes() != want {
 		t.Fatalf("order of changes:\n got %s\nwant %s", h.changes(), want)
 	}
@@ -461,10 +502,10 @@ func TestInitAgainUpdatesInPlace(t *testing.T) {
 	if _, err := h.installer.Init(context.Background(), h.opts); err != nil {
 		t.Fatal(err)
 	}
-	if want := "update policy, update app, update policy, update app, update rule, upload worker, disable workers.dev"; h.changes() != want {
+	if want := "update policy, update app, update policy, update app, update app, update rule, upload worker, disable workers.dev, set timer"; h.changes() != want {
 		t.Fatalf("second run changes:\n got %s\nwant %s", h.changes(), want)
 	}
-	if len(h.fake.apps) != 2 || len(h.fake.policies) != 2 || len(h.fake.databases) != 1 || len(h.fake.domains) != 1 {
+	if len(h.fake.apps) != 3 || len(h.fake.policies) != 2 || len(h.fake.databases) != 1 || len(h.fake.domains) != 1 {
 		t.Fatalf("second run duplicated something: %+v", h.fake)
 	}
 
@@ -526,7 +567,7 @@ func TestAFailedInitCanBeUninstalledAndKeepsTheDatabaseByDefault(t *testing.T) {
 	if err := h.installer.Uninstall(context.Background(), h.opts.StatePath, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "delete worker, delete rule, delete app, delete policy, delete app, delete policy, delete token"; h.changes() != want {
+	if want := "delete worker, delete rule, delete app, delete app, delete policy, delete app, delete policy, delete token"; h.changes() != want {
 		t.Fatalf("uninstall changes:\n got %s\nwant %s", h.changes(), want)
 	}
 	state, err := LoadState(h.opts.StatePath)
@@ -548,7 +589,7 @@ func TestAFailedInitCanBeUninstalledAndKeepsTheDatabaseByDefault(t *testing.T) {
 	if err := h.installer.Uninstall(context.Background(), h.opts.StatePath, true); err != nil {
 		t.Fatal(err)
 	}
-	if want := "detach domain, delete worker, delete rule, delete app, delete policy, delete app, delete policy, delete token, delete database"; h.changes() != want {
+	if want := "detach domain, delete worker, delete rule, delete app, delete app, delete policy, delete app, delete policy, delete token, delete database"; h.changes() != want {
 		t.Fatalf("purge changes:\n got %s\nwant %s", h.changes(), want)
 	}
 	if state, _ := LoadState(h.opts.StatePath); state != nil {
@@ -762,8 +803,12 @@ func TestOnlyTheAgentPathIsExemptFromTheLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(h.fake.apps) != 2 || len(h.fake.policies) != 2 {
-		t.Fatalf("want exactly two login rules and two policies, got %d and %d", len(h.fake.apps), len(h.fake.policies))
+	if len(h.fake.apps) != 3 || len(h.fake.policies) != 2 {
+		t.Fatalf("want exactly three login rules and two policies, got %d and %d", len(h.fake.apps), len(h.fake.policies))
+	}
+	// New devices get the same kind of exemption, on their own path only.
+	if join := h.fake.apps[state.JoinAppID]; join["domain"] != "home.example.com/join" || !strings.Contains(fmt.Sprint(join["policies"]), state.AgentPolicyID) {
+		t.Errorf("new-device exemption is wrong: %v", join)
 	}
 	exempt, policy := h.fake.apps[state.AgentAppID], h.fake.policies[state.AgentPolicyID]
 	if exempt["domain"] != "home.example.com/agent" || policy["decision"] != "bypass" {
@@ -814,7 +859,7 @@ func TestAMachineRuleFromAnInterruptedRunIsAdoptedNotDuplicated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.AgentAppID != stranded || len(h.fake.apps) != 2 {
+	if again.AgentAppID != stranded || len(h.fake.apps) != 3 {
 		t.Fatalf("want the stranded rule %s adopted, got %s with %d rules", stranded, again.AgentAppID, len(h.fake.apps))
 	}
 }
@@ -931,7 +976,7 @@ func TestTheRateLimitSharesTheZoneWithOtherRulesAndIsOptional(t *testing.T) {
 	}
 	ours := h.fake.rules[1]
 	if ours["id"] != state.RateLimitRuleID || ours["action"] != "block" ||
-		ours["expression"] != `(http.host eq "home.example.com" and starts_with(http.request.uri.path, "/agent"))` {
+		ours["expression"] != `(http.host eq "home.example.com" and (starts_with(http.request.uri.path, "/agent") or starts_with(http.request.uri.path, "/join")))` {
 		t.Fatalf("our rule: %v", ours)
 	}
 	// A run that made the rule but never recorded it finds it again by its marker.
@@ -1016,5 +1061,66 @@ func TestUninstallLeavesARuleThatIsNoLongerOurs(t *testing.T) {
 	}
 	if len(h.fake.rules) != 1 {
 		t.Fatalf("a rule that is not ours was deleted: %v", h.fake.rules)
+	}
+}
+
+func TestPurgingRemovesServicesAndCertificatesButNothingElseInTheDomain(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	state, err := h.installer.Init(ctx, h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := h.fake.workers["portico"]
+	if bindings := fmt.Sprint(worker["bindings"]); !strings.Contains(bindings, "CF_ZONE_ID") || !strings.Contains(bindings, "PORTICO_DOMAIN") {
+		t.Fatalf("the dashboard was not told its domain: %s", bindings)
+	}
+	h.fake.dnsRecords = []string{"grafana.example.com", "files.example.com", "blog.example.com", "moved.example.com"}
+	h.fake.services = []map[string]any{
+		{"hostname": "grafana.example.com", "dns_record_id": "rec-grafana.example.com"},
+		{"hostname": "files.example.com", "dns_record_id": "rec-files.example.com"},
+		// Never got an address.
+		{"hostname": "pending.example.com", "dns_record_id": nil},
+		// The owner replaced this record with one of their own since.
+		{"hostname": "moved.example.com", "dns_record_id": "rec-old"},
+	}
+	h.fake.devices = []map[string]any{{"cert_id": "cert-1"}, {"cert_id": "cert-gone"}, {"cert_id": "cert-2"}}
+	h.fake.certHosts = []string{"api.example.com", "grafana.example.com"}
+	h.fake.rules = append(h.fake.rules,
+		map[string]any{"id": "private", "ref": "portico_" + state.InstallID + "_private", "expression": "x", "action": "block"},
+		map[string]any{"id": "theirs", "ref": "theirs", "expression": "y", "action": "block"})
+
+	// Keeping the data keeps the services working: nothing of theirs is touched.
+	h.fake.changes = nil
+	if err := h.installer.Uninstall(ctx, h.opts.StatePath, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.fake.dnsRecords) != 4 || len(h.fake.revoked) != 0 || strings.Contains(h.changes(), "certificate") {
+		t.Fatalf("uninstall keeping data touched services: %s", h.changes())
+	}
+	// The kept data belongs to this domain; it cannot be carried to another.
+	elsewhere := h.opts
+	elsewhere.Zone.ID = "another-zone"
+	if _, err := h.installer.Init(ctx, elsewhere); err == nil || !strings.Contains(err.Error(), "belongs to") {
+		t.Fatalf("setting up under another domain with kept data: %v", err)
+	}
+	// Purging straight after an uninstall that kept the data still finds everything.
+	if err := h.installer.Uninstall(ctx, h.opts.StatePath, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(h.fake.dnsRecords, " "); got != "blog.example.com moved.example.com" {
+		t.Errorf("records left: %s", got)
+	}
+	if got := strings.Join(h.fake.certHosts, " "); got != "api.example.com" {
+		t.Errorf("certificate hostnames left: %s", got)
+	}
+	if got := strings.Join(h.fake.revoked, " "); got != "cert-1 cert-2" {
+		t.Errorf("revoked: %s", got)
+	}
+	if len(h.fake.rules) != 1 || h.fake.rules[0]["id"] != "theirs" {
+		t.Errorf("rules left: %v", h.fake.rules)
+	}
+	if len(h.fake.databases) != 0 {
+		t.Errorf("the database should be gone: %v", h.fake.databases)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -98,9 +99,16 @@ type dashboard struct {
 	tunnelGone   bool
 	busy         int
 	secretsSeen  int
+
+	mu       sync.Mutex
+	old      bool // predates services: no /agent/sync
+	services []Service
+	reports  []SyncReport
 }
 
 func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.redirect {
 		http.Redirect(w, r, "https://team.cloudflareaccess.com/login", http.StatusFound)
 		return
@@ -181,6 +189,26 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				d.tunnelsMade++
 			}
 			reply(http.StatusOK, map[string]string{"tunnelId": fmt.Sprintf("00000000-0000-4000-8000-%012d", d.tunnelsMade), "accountTag": d.account})
+		}
+	case "/agent/sync":
+		id := r.Header.Get("X-Portico-Machine")
+		key, known := d.machines[id]
+		switch {
+		case d.old:
+			reply(http.StatusNotFound, map[string]string{"error": "not-found"})
+		case !known || !verify(purposeAgent, id, key):
+			reply(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		case !d.approved:
+			reply(http.StatusForbidden, map[string]string{"error": "not-approved"})
+		default:
+			var report SyncReport
+			_ = json.Unmarshal(body, &report)
+			d.reports = append(d.reports, report)
+			services := d.services
+			if services == nil {
+				services = []Service{}
+			}
+			reply(http.StatusOK, map[string]any{"tunnelId": fmt.Sprintf("00000000-0000-4000-8000-%012d", d.tunnelsMade), "services": services})
 		}
 	default:
 		reply(http.StatusNotFound, map[string]string{"error": "not-found"})

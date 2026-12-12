@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>Add a device · Portico</title>
+<style>
+:root {
+  --bg:#fafaf9; --surface:#fff; --soft:#f6f6f4; --ink:#222321; --muted:#676863;
+  --line:#e4e4df; --edge:#d8d9d3; --brand:#e45631; --accent:#ae3817; --warm:#fff1e8;
+  --green:#247451; --dot:#2b9c69; --mint:#e8f6ee; --amber:#8c4b07; --sand:#fff2d9;
+  --red:#b32d31; --rose:#fff0ee; --focus:#286bc8; --shadow:0 1px 2px #18181408;
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  color:var(--ink); background:var(--bg); font-synthesis:none;
+}
+@media(prefers-color-scheme:dark) {
+  :root {
+    --bg:#141514; --surface:#1c1e1d; --soft:#232523; --ink:#f1f2ee; --muted:#aeafa9;
+    --line:#323532; --edge:#444843; --brand:#ff754d; --accent:#ff926f; --warm:#3c2820;
+    --green:#75d9aa; --dot:#5ac68f; --mint:#1c352b; --amber:#ffcb7b; --sand:#392e1c;
+    --red:#ff9288; --rose:#412725; --focus:#8cbfff;
+  }
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body,h1,h2,h3,p,ol {margin:0}
+body {overflow-wrap:anywhere}
+h1,h2,h3,strong,b {font-weight:620;line-height:1.3}
+h1 {font-size:30px;letter-spacing:-1.1px}
+h2 {font-size:21px;letter-spacing:-.55px}
+h3 {font-size:16px;letter-spacing:-.24px}
+p,.sub,small {color:var(--muted)}
+small,.sub {font-size:13px}
+svg {flex:none}
+.brand,.line,.actions,.button,button,.icon,.spread {display:flex;align-items:center;gap:9px}
+.brand {font-size:21px;letter-spacing:-.9px;font-weight:700}
+.spread {justify-content:space-between}
+.stack {display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
+.actions {flex-wrap:wrap}
+a {color:inherit;text-underline-offset:3px}
+button,input,select,.button {font:inherit;color:inherit;border:1px solid var(--edge);border-radius:9px;background:var(--surface);min-width:0}
+button,.button {display:inline-flex;justify-content:center;gap:7px;min-height:38px;padding:7px 13px;font-weight:550;font-size:14px;line-height:1.3;cursor:pointer;box-shadow:var(--shadow);text-decoration:none}
+button:hover,.button:hover {background:var(--soft);border-color:var(--muted)}
+.primary,.danger {background:var(--ink);border-color:transparent;color:var(--surface)}
+.danger {background:#b62e29;color:white}
+.primary:hover,.danger:hover {background:var(--accent);color:var(--surface);border-color:transparent}
+.quiet,.icon {box-shadow:none;border-color:transparent;background:transparent;color:var(--muted)}
+.icon {padding:0;min-height:34px;min-width:34px;flex:none}
+.quiet:hover,.icon:hover {background:var(--soft);border-color:transparent;color:var(--ink)}
+:disabled {opacity:.55;cursor:default}
+:focus-visible {outline:3px solid var(--focus);outline-offset:2px}
+input,select {padding:10px 12px;min-height:44px;width:100%;font-size:16px}
+label {display:grid;gap:6px;font-size:14px;font-weight:550;min-width:0}
+label small {font-weight:400}
+code,.code {font:500 14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;user-select:all}
+.code {font-size:clamp(21px,5.8vw,28px);letter-spacing:.03em;text-align:center;font-weight:600}
+.box {border-radius:10px;border:1px solid var(--line);padding:8px 8px 8px 14px;background:var(--soft)}
+.box .icon:hover {background:var(--surface)}
+.notice {border-radius:10px;padding:13px 15px;font-size:14px;background:var(--sand);color:var(--amber)}
+.error {color:var(--red);background:var(--rose)}
+ol {padding-left:23px}
+li+li {margin-top:8px}
+li::marker {font-weight:600;color:var(--muted)}
+@media(max-width:640px) {
+  button,.button {min-height:44px}
+  .icon {min-width:40px;min-height:40px}
+  h1 {font-size:26px}
+}
+@media(prefers-reduced-motion:no-preference) {
+  button,.button {transition:background .16s,border-color .16s}
+  .spin {animation:spin 1.2s linear infinite}
+  @keyframes spin {to{transform:rotate(1turn)}}
+}
+body {padding:clamp(22px,7vh,74px) 16px 48px}
+.brand {justify-content:center;margin:0 auto 24px}
+main {max-width:454px;margin:auto;border:1px solid var(--line);border-radius:20px;background:var(--surface);padding:clamp(20px,6vw,32px);box-shadow:var(--shadow)}
+#progress {display:flex;gap:5px;margin-bottom:26px}
+#progress span {height:4px;border-radius:4px;flex:1;background:var(--line)}
+#progress .on {background:var(--brand)}
+h1 {font-size:25px;letter-spacing:-.7px}
+h1:focus {outline:none}
+h2 {font-size:17px;margin-top:8px}
+p {font-size:15px}
+button,.button,input {min-height:48px;font-size:16px}
+.code {padding:20px 0;font-size:clamp(26px,8.5vw,37px);letter-spacing:.05em;border-radius:12px;background:var(--warm);color:var(--accent)}
+#status {margin-top:16px}
+#status button {margin-top:8px;display:block}
+.sub {text-align:center}
+#page .box {padding-block:2px}
+#page code {font-size:16px}
+#page .icon {min-width:44px}
+#page .stack {gap:14px}
+@media(max-width:420px) {
+  body {padding-inline:12px}
+  .brand {margin-bottom:18px}
+}
+</style>
+</head>
+<body>
+<div class="brand"><svg width="30" height="32" viewBox="0 0 30 32" fill="var(--brand)" aria-hidden="true"><path d="M1 29V16a14 14 0 1 1 28 0v13h-5V16a9 9 0 1 0-18 0v13z"/><path d="M9 29V16a6 6 0 1 1 12 0v13h-5V16a1 1 0 1 0-2 0v13z"/></svg>Portico</div>
+<main>
+  <div id="progress" aria-hidden="true"><span></span><span></span><span></span></div>
+  <div id="page" class="stack" aria-live="polite"><p>Loading device setup…</p></div>
+  <div id="status" class="notice error" role="alert" hidden></div>
+</main>
+<script>
+'use strict'
+const page=document.getElementById('page')
+const statusBox=document.getElementById('status')
+let invite=location.hash.slice(1)
+try { invite=decodeURIComponent(invite) } catch {invite=''}
+let keepOpen=false, deviceName=''
+window.addEventListener('beforeunload',e=>{
+  if (keepOpen) { e.preventDefault(); e.returnValue=true }
+})
+function el(tag,cls,...children) {
+  const node=document.createElement(tag)
+  if (cls) node.className=cls
+  node.append(...children)
+  return node
+}
+const p=text=>el('p','',text)
+function button(text,click,cls='primary') {
+  const b=el('button',cls,text)
+  b.type='button'
+  b.onclick=click
+  return b
+}
+function copyBox(value,what) {
+  const copy=button('Copy',async()=>{
+    try {
+      await navigator.clipboard.writeText(value)
+      copy.textContent='Copied'
+      setTimeout(()=>copy.textContent='Copy',1800)
+    } catch {warn('Select the '+what+' and copy it manually.')}
+  },'quiet')
+  return el('div','box spread',el('code','',value),copy)
+}
+function screen(step,title,...children) {
+  statusBox.hidden=true
+  document.querySelectorAll('#progress span').forEach((bar,i)=>bar.classList.toggle('on',i<step))
+  const h=el('h1','',title)
+  h.tabIndex=-1
+  page.replaceChildren(h,...children)
+  h.focus({preventScroll:true})
+  window.scrollTo(0,0)
+}
+function warn(text) {
+  statusBox.textContent=text
+  statusBox.hidden=false
+}
+const errors={
+  'forbidden':'Open the invitation in a browser and try again from the original address.',
+  'bad-request':'Check your device name and code. Try again with a new invitation.',
+  'bad-code':'That code is wrong, expired or already used. Get a new link from Devices → Add another device in your dashboard.',
+  'too-many':'Too many requests. Wait a few minutes and get a new invitation.',
+  'not-found':'This request expired. Choose Add another device on the dashboard to get a fresh code.',
+  'refused':'The dashboard owner refused this request. If that was a mistake, ask for a new invitation.',
+  'no-api-access':'The dashboard needs permission to make changes. Ask the owner to finish setup and send a new invitation.',
+  'cloudflare-failed':'Cloudflare couldn’t sign your certificate. Get a new invitation and try again.',
+  'mismatch':'The codes don’t match. Refuse this request in the dashboard and start again.',
+  'key':'This browser couldn’t make a key. Use an up-to-date browser and try again.'
+}
+function stopped(code) {
+  keepOpen=false
+  const title={'bad-code':'Check your invitation','not-found':'Request expired',refused:'Request refused',mismatch:'Codes don’t match'}[code]
+  screen(1,title||'Couldn’t add this device',p(errors[code]||'Check your connection. If the link has already been used, get a new one from the dashboard.'),
+    button('Enter another code',()=>start('')))
+}
+async function request(path,body) {
+  const response=await fetch('/join/requests'+path,{method:'POST',credentials:'omit',redirect:'error',
+    headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)})
+  if (response.status===404) throw Object.assign(new Error(),{code:'not-found',status:404})
+  const data=await response.json()
+  if (!response.ok) throw Object.assign(new Error(),{code:data.error})
+  return data
+}
+function start(code) {
+  if (PorticoEnrol.platform()==='ios' && /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo|GSA\//.test(navigator.userAgent)) {
+    return screen(1,'Open in Safari',p('Only Safari can install a profile on an iPhone or iPad. Copy this address into Safari to add this device.'),
+      copyBox(location.href,'address'))
+  }
+  history.replaceState(null,'',location.pathname+location.search)
+  const form=el('form','stack')
+  const name=el('input')
+  name.required=true
+  name.value=deviceName||PorticoEnrol.suggestName()
+  name.autocomplete='off'
+  const field=el('input')
+  if (!code) {
+    field.required=true
+    field.placeholder='ABCDE-FGHJK'
+    field.autocapitalize='characters'
+    field.spellcheck=false
+    field.autocomplete='off'
+    form.append(el('label','','Invitation code',field))
+  }
+  const submit=el('button','primary','Continue')
+  form.append(el('label','','Device name',name),submit)
+  screen(1,'Add this device',p('Choose a name you’ll recognize in your Portico dashboard. You’ll approve it there before installing a certificate.'),form)
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    deviceName=name.value.trim()
+    if (!deviceName || Array.from(deviceName).length>40) {warn('Enter a name with 1 to 40 characters.');name.focus();return}
+    const actual=code||field.value.trim().toUpperCase().replace(/^([A-Z0-9]{5})[ -]?([A-Z0-9]{5})$/,'$1-$2')
+    if (!actual) {warn('Enter the code from your dashboard.');field.focus();return}
+    screen(2,'Making a key…',p('Keep this page open. Your private key stays on this device.'))
+    keepOpen=true
+    let key
+    try {key=await PorticoEnrol.begin(deviceName)} catch {return stopped('key')}
+    try {
+      const pending=await request('',{code:actual,name:deviceName,csr:key.csr})
+      if (pending.matchCode!==key.matchCode) return stopped('mismatch')
+      screen(2,'Compare the codes',p('Check that your dashboard shows the same code for '+deviceName+', then approve there.'),
+        el('div','code',key.matchCode),p('If the codes differ, refuse the request. Keep this page open while you wait.'),
+        el('div','sub','Waiting for approval…'))
+      setTimeout(()=>poll(pending,key),3000)
+    } catch (err) { stopped(err.code) }
+  }
+}
+async function poll(pending,key,note) {
+  let answer
+  try {
+    answer=await request('/'+encodeURIComponent(pending.id)+'/poll',{pollToken:pending.pollToken})
+    note?.remove()
+  } catch (err) {
+    if (err.status===404) return stopped('not-found')
+    if (!note) page.append(note=el('div','sub'))
+    function again() {
+      clearTimeout(timer)
+      retry.disabled=true
+      poll(pending,key,note)
+    }
+    const retry=button('Retry',again,'quiet')
+    const timer=setTimeout(again,3000)
+    note.replaceChildren('Connection lost, retrying… ',retry)
+    return
+  }
+  if (answer?.status==='refused') return stopped('refused')
+  if (answer?.status!=='approved') return setTimeout(()=>poll(pending,key),3000)
+  screen(3,'Device approved',p('Preparing your certificate…'))
+  try {
+    install(await key.finish(answer.certificate),answer.services)
+  } catch {
+    // Keep the original key. Approved requests can be collected again for ten minutes.
+    screen(3,'Couldn’t prepare the file',
+      p('Keep this page open and try again within 10 minutes of approval. If it still fails, revoke this device on the dashboard and get a new invitation.'),
+      button('Try again',()=>{
+        screen(3,'Device approved',p('Preparing your certificate…'))
+        poll(pending,key)
+      }))
+  }
+}
+function install(file,services) {
+  const download=el('a','button primary','Download certificate')
+  download.href=URL.createObjectURL(file.blob)
+  download.download=file.filename
+  const links=el('div','stack')
+  for (const item of services) {
+    try {
+      const url=new URL(item.url)
+      if (url.protocol!=='https:' || url.username || url.password) continue
+      const a=el('a','button','Open '+item.name)
+      a.target='_blank'
+      a.rel='noopener noreferrer'
+      a.href=url.href
+      links.append(a)
+    } catch {}
+  }
+  screen(3,'Install your certificate',p('Your device is approved. Keep this page open until installation is complete. You can’t download this file again after leaving.'),
+    download,el('div','',el('strong','','File password'),copyBox(file.password,'password')),
+    el('ol','',...file.steps.map(step=>el('li','',step))),
+    el('h2','',links.childElementCount?'Try a service':'You’re almost done'),
+    p(links.childElementCount?'After installation, open a service and choose your certificate if asked.':'Once installed, you can open private services when the owner adds them.'),links,
+    button('Done',()=>{
+      keepOpen=false
+      URL.revokeObjectURL(download.href)
+      screen(3,'Device added',p('You can close this page.'),links)
+    },''))
+}
+// Fetch the fixed same-origin script without sending even same-origin cookies.
+// Reject redirects and login pages before handing the JavaScript to the browser.
+async function load() {
+  try {
+    const res=await fetch('/join/enrol.js',{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(20000)})
+    if (!res.ok || !/^(application|text)\/javascript\b/i.test(res.headers.get('content-type'))) throw new Error()
+    const script=document.createElement('script')
+    script.textContent=await res.text()
+    document.head.append(script)
+    if (!window.PorticoEnrol) throw new Error()
+    start(invite)
+  } catch {
+    screen(1,'Device setup couldn’t load',p('Check your connection and try again. If this continues, ask the owner to check that device setup is available without signing in.'),button('Try again',load))
+  }
+}
+load()
+</script>
+</body>
+</html>

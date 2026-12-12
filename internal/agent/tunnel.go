@@ -20,7 +20,7 @@ var (
 	ErrNotApproved = errors.New("this machine is not approved yet. Approve it in the dashboard, then run this again")
 	// ErrTunnelReplaced means the dashboard has a different tunnel on record than the one
 	// this machine is running, or none.
-	ErrTunnelReplaced = errors.New("this machine's tunnel is no longer the one the dashboard has on record. Another copy of this machine's key may be running somewhere. Run `portico agent run` again to take the tunnel back")
+	ErrTunnelReplaced = errors.New("this machine's tunnel is no longer the one the dashboard has on record. Another copy of this machine's key may be running somewhere. Run `portico up` again to take the tunnel back")
 	// ErrBusy means another request for this machine's tunnel is still being handled.
 	ErrBusy = errors.New("the dashboard is still working on this machine's tunnel")
 	// ErrNoAPIAccess means the dashboard has no Cloudflare token of its own.
@@ -170,9 +170,8 @@ func EnsureTunnel(ctx context.Context, client *Client, files TunnelFiles) (Tunne
 			return creds, err
 		}
 	}
-	// This file, not the dashboard, decides what the tunnel serves. For now: nothing.
-	config := fmt.Sprintf("# Written by portico. Changes are overwritten.\ntunnel: %s\ncredentials-file: %q\ningress:\n  - service: http_status:404\n", creds.TunnelID, files.Credentials)
-	if err := writeFileAtomic(files.Config, []byte(config)); err != nil {
+	// Nothing is served until the dashboard has been asked what should be.
+	if err := writeFileAtomic(files.Config, TunnelConfig(creds, files, nil)); err != nil {
 		return creds, err
 	}
 	return creds, nil
@@ -195,7 +194,7 @@ func CheckTunnel(ctx context.Context, client *Client, tunnelID string) error {
 
 // Final reports whether err means the tunnel should be stopped and not restarted.
 func Final(err error) bool {
-	return errors.Is(err, ErrNotRecognised) || errors.Is(err, ErrNotApproved) || errors.Is(err, ErrTunnelReplaced)
+	return errors.Is(err, ErrNotRecognised) || errors.Is(err, ErrNotApproved) || errors.Is(err, ErrTunnelReplaced) || errors.Is(err, ErrForgotten)
 }
 
 func writePrivate(path string, value any) error {
@@ -229,6 +228,10 @@ func writeFileAtomic(path string, data []byte) error {
 	return os.Rename(tmp.Name(), path)
 }
 
+// ErrReload is returned by Supervisor.Start when the process was stopped only to start
+// again with a new configuration.
+var ErrReload = errors.New("restarting with a new configuration")
+
 // Supervisor keeps one tunnel process running until told to stop.
 type Supervisor struct {
 	// Start runs the tunnel process and returns when it exits.
@@ -258,6 +261,11 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		err := s.Start(ctx)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if errors.Is(err, ErrReload) {
+			// Stopped on purpose to pick up a new configuration: no waiting.
+			backoff = minBackoff
+			continue
 		}
 		if s.Now().Sub(started) >= stableAfter {
 			backoff = minBackoff

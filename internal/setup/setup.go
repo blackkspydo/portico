@@ -120,6 +120,10 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 		return nil, fmt.Errorf("this install lives in another Cloudflare account (%s); run `portico uninstall --purge-data` there first", state.AccountName)
 	case state.Hostname != "" && (state.ZoneID != opts.Zone.ID || state.Hostname != opts.Hostname):
 		return nil, fmt.Errorf("this computer already has Portico set up at %s; run `portico uninstall` before setting it up somewhere else", state.Hostname)
+	case state.Hostname == "" && state.ZoneID != "" && state.ZoneID != opts.Zone.ID:
+		// The database kept by an earlier uninstall lists addresses and certificates in
+		// that domain. Under another domain they could never be found and removed.
+		return nil, fmt.Errorf("the data kept from the last install belongs to %s; set Portico up under that domain again, or run `portico uninstall --purge-data` to start fresh", state.ZoneName)
 	}
 	save := func() error { return SaveState(opts.StatePath, state) }
 	// record saves a just-created resource. If that fails the resource exists with no
@@ -255,6 +259,9 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 			cf.TextBinding("PORTICO_VERSION", opts.Version),
 			// For the tunnels the dashboard creates with its own token.
 			cf.TextBinding("CF_ACCOUNT_ID", accountID),
+			// For the addresses and certificates of services, which live in this domain.
+			cf.TextBinding("CF_ZONE_ID", opts.Zone.ID),
+			cf.TextBinding("PORTICO_DOMAIN", opts.Zone.Name),
 			// Marks the Worker as this install's, so an interrupted run can recognise it.
 			cf.TextBinding(installIDBinding, state.InstallID),
 		},
@@ -270,6 +277,11 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 	if err := in.CF.DisableWorkersDev(ctx, accountID, opts.Name); err != nil {
 		// The Worker refuses every hostname but its own, so this is a second lock, not the only one.
 		in.say("  Note: could not switch off the workers.dev address (%v). The dashboard still only answers on %s.", err, opts.Hostname)
+	}
+	// The Worker's own clock: links that were public for a set time turn private again,
+	// and removals Cloudflare could not finish are retried, even when nobody is looking.
+	if err := in.CF.SetWorkerSchedules(ctx, accountID, opts.Name, []string{"*/5 * * * *"}); err != nil {
+		in.say("  Note: could not give the dashboard a timer (%v). Links shared for a set time will turn private only when you next open the dashboard.", err)
 	}
 	if err := in.ensureWorkerToken(ctx, state, record); err != nil {
 		return nil, err
@@ -299,12 +311,32 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 	return state, nil
 }
 
-// AgentPath is the only part of the dashboard's address that skips the login. Machines
-// cannot log in through a browser, so the Worker checks a signature on each request there.
-const AgentPath = "/agent"
+// AgentPath and JoinPath are the only parts of the dashboard's address that skip the
+// login. Machines cannot log in through a browser, so the Worker checks a signature on
+// each request under AgentPath. A new device cannot log in either: under JoinPath the
+// Worker asks for a single-use code from the owner, and the owner approves the device.
+const (
+	AgentPath = "/agent"
+	JoinPath  = "/join"
+)
 
-// ensureAgentPath exempts AgentPath from the login. The exemption is a separate, narrower
-// login rule; Cloudflare applies the most specific rule that matches a request.
+// openPath is one login exemption.
+type openPath struct {
+	path  string
+	name  string
+	what  string
+	appID *string
+}
+
+func openPaths(name string, state *State) []openPath {
+	return []openPath{
+		{AgentPath, "Portico machines (" + name + ")", "the machine rule", &state.AgentAppID},
+		{JoinPath, "Portico new devices (" + name + ")", "the new-device rule", &state.JoinAppID},
+	}
+}
+
+// ensureAgentPath exempts AgentPath and JoinPath from the login. Each exemption is a
+// separate, narrower login rule; Cloudflare applies the most specific rule that matches.
 func (in *Installer) ensureAgentPath(ctx context.Context, opts Options, state *State, record func(what, id string) error) error {
 	accountID := state.AccountID
 	policy := cf.BypassPolicy("Portico machines (" + opts.Name + ")")
@@ -320,46 +352,56 @@ func (in *Installer) ensureAgentPath(ctx context.Context, opts Options, state *S
 	} else if err := in.CF.UpdateAccessPolicy(ctx, accountID, state.AgentPolicyID, policy); err != nil {
 		return err
 	}
+	for _, open := range openPaths(opts.Name, state) {
+		if err := in.ensureOpenPath(ctx, opts, state, record, open); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (in *Installer) ensureOpenPath(ctx context.Context, opts Options, state *State, record func(what, id string) error, open openPath) error {
+	accountID := state.AccountID
 	app := cf.AccessApp{
-		Name:              "Portico machines (" + opts.Name + ")",
-		Domain:            opts.Hostname + AgentPath,
-		SelfHostedDomains: []string{opts.Hostname + AgentPath},
+		Name:              open.name,
+		Domain:            opts.Hostname + open.path,
+		SelfHostedDomains: []string{opts.Hostname + open.path},
 		Type:              "self_hosted",
 		Policies:          []cf.AccessPolicyRef{{ID: state.AgentPolicyID, Precedence: 1}},
 	}
 	created := false
-	if state.AgentAppID == "" {
+	if *open.appID == "" {
 		// A run that stopped between creating this rule and recording it leaves it behind
 		// with nothing pointing at it. The address is this install's (its login rule is
-		// recorded by now), so a rule on its agent path under this install's name is that one.
+		// recorded by now), so a rule on this path under this install's name is that one.
 		apps, err := in.CF.AccessApps(ctx, accountID)
 		if err != nil {
 			return err
 		}
 		for _, existing := range apps {
 			if strings.EqualFold(existing.Domain, app.Domain) && existing.Name == app.Name {
-				state.AgentAppID = existing.ID
-				if err := record("the machine rule", existing.ID); err != nil {
+				*open.appID = existing.ID
+				if err := record(open.what, existing.ID); err != nil {
 					return err
 				}
 				break
 			}
 		}
 	}
-	if state.AgentAppID == "" {
+	if *open.appID == "" {
 		made, err := in.CF.CreateAccessApp(ctx, accountID, app)
 		if err != nil {
 			return err
 		}
-		state.AgentAppID, created = made.ID, true
-		if err := record("the machine rule", made.ID); err != nil {
+		*open.appID, created = made.ID, true
+		if err := record(open.what, made.ID); err != nil {
 			return err
 		}
-	} else if _, err := in.CF.UpdateAccessApp(ctx, accountID, state.AgentAppID, app); err != nil {
+	} else if _, err := in.CF.UpdateAccessApp(ctx, accountID, *open.appID, app); err != nil {
 		return err
 	}
-	// The exemption must cover the agent path and nothing wider, under the machine policy only.
-	stored, err := in.CF.GetAccessApp(ctx, accountID, state.AgentAppID)
+	// The exemption must cover its path and nothing wider, under the machine policy only.
+	stored, err := in.CF.GetAccessApp(ctx, accountID, *open.appID)
 	if err != nil {
 		return err
 	}
@@ -373,10 +415,10 @@ func (in *Installer) ensureAgentPath(ctx context.Context, opts Options, state *S
 	if problem != nil {
 		if created {
 			// Do not leave a wrong exemption standing.
-			if delErr := in.CF.DeleteAccessApp(ctx, accountID, state.AgentAppID); delErr != nil && !cf.IsStatus(delErr, http.StatusNotFound) {
+			if delErr := in.CF.DeleteAccessApp(ctx, accountID, *open.appID); delErr != nil && !cf.IsStatus(delErr, http.StatusNotFound) {
 				return fmt.Errorf("%w. Removing it failed too (%v): delete the login rule %q in the Cloudflare dashboard", problem, delErr, app.Name)
 			}
-			state.AgentAppID = ""
+			*open.appID = ""
 			if err := record("nothing", ""); err != nil {
 				return err
 			}
@@ -423,9 +465,14 @@ func (in *Installer) preflight(ctx context.Context, accountID string, opts Optio
 	if err != nil {
 		return err
 	}
-	machineRule := "Portico machines (" + opts.Name + ")"
+	// This install's own exemptions, by address. One from a run that stopped before
+	// recording it is recognised by its name and picked up by ensureAgentPath.
+	own := map[string]string{}
+	for _, open := range openPaths(opts.Name, state) {
+		own[opts.Hostname+open.path] = open.name
+	}
 	for _, app := range apps {
-		if app.ID == state.AccessAppID || app.ID == state.AgentAppID {
+		if app.ID == state.AccessAppID || app.ID == state.AgentAppID || app.ID == state.JoinAppID {
 			continue
 		}
 		// A rule can cover more addresses than its main one.
@@ -434,9 +481,7 @@ func (in *Installer) preflight(ctx context.Context, accountID string, opts Optio
 			switch {
 			case domain == opts.Hostname:
 				return foreign("a login rule for " + opts.Hostname)
-			case state.AccessAppID != "" && domain == opts.Hostname+AgentPath && app.Name == machineRule:
-				// This install's own rule from a run that stopped before recording it.
-				// ensureAgentPath picks it up.
+			case state.AccessAppID != "" && own[domain] != "" && app.Name == own[domain]:
 			case strings.HasPrefix(domain, opts.Hostname+"/"):
 				return foreign("a login rule for " + covered)
 			}
@@ -516,7 +561,7 @@ func (in *Installer) checkAgentPath(ctx context.Context, probe Probe, hostname s
 			return
 		}
 		if attempt == 5 || in.Wait(ctx, 5*time.Second) != nil {
-			in.say("  Note: machines cannot reach %s%s/ yet. If `portico agent pair` is asked for a login a few minutes from now, run `portico init` again.", hostname, AgentPath)
+			in.say("  Note: machines cannot reach %s%s/ yet. If `portico join` is asked for a login a few minutes from now, run `portico init` again.", hostname, AgentPath)
 			return
 		}
 	}
@@ -554,30 +599,54 @@ func (in *Installer) Uninstall(ctx context.Context, statePath string, purgeData 
 			return in.removeRateLimit(ctx, state)
 		}},
 		{"machine rule", &state.AgentAppID, func(id string) error { return in.CF.DeleteAccessApp(ctx, state.AccountID, id) }},
+		{"new-device rule", &state.JoinAppID, func(id string) error { return in.CF.DeleteAccessApp(ctx, state.AccountID, id) }},
 		{"machine policy", &state.AgentPolicyID, func(id string) error { return in.CF.DeleteAccessPolicy(ctx, state.AccountID, id) }},
 		{"login rule", &state.AccessAppID, func(id string) error { return in.CF.DeleteAccessApp(ctx, state.AccountID, id) }},
 		{"login policy", &state.AccessPolicyID, func(id string) error { return in.CF.DeleteAccessPolicy(ctx, state.AccountID, id) }},
 		{"dashboard's Cloudflare token", &state.APITokenID, func(id string) error { return in.CF.DeleteAccountToken(ctx, state.AccountID, id) }},
 	}
-	if purgeData && state.D1DatabaseID != "" {
+	purge := purgeData && state.D1DatabaseID != ""
+	if purge {
 		// Checked before anything is removed, so a login without tunnel permission
 		// finds out while the install is still whole.
 		if _, err := in.machineTunnels(ctx, state); err != nil {
 			return err
 		}
 	}
-	for _, step := range steps {
-		if *step.id == "" {
-			continue
+	run := func(from, to int) error {
+		for _, step := range steps[from:to] {
+			if *step.id == "" {
+				continue
+			}
+			in.say("Removing %s…", step.label)
+			if err := step.remove(*step.id); !gone(err) {
+				return fmt.Errorf("removing %s: %w", step.label, err)
+			}
+			*step.id = ""
+			if err := save(); err != nil {
+				return err
+			}
 		}
-		in.say("Removing %s…", step.label)
-		if err := step.remove(*step.id); !gone(err) {
-			return fmt.Errorf("removing %s: %w", step.label, err)
+		return nil
+	}
+	// The dashboard goes first. While it runs it can make new addresses and put the
+	// private rule back, so nothing of its is cleaned up until it is gone.
+	const dashboardSteps = 2
+	if err := run(0, dashboardSteps); err != nil {
+		return err
+	}
+	if purge {
+		// Services next, while the database that lists them still exists: their
+		// addresses, the rule that kept them private, and the device certificates.
+		if state.ZoneID == "" {
+			return errors.New("this install no longer knows its domain, so its service addresses and device certificates cannot be found. Nothing more was deleted; run `portico init` under the same domain, then uninstall again")
 		}
-		*step.id = ""
-		if err := save(); err != nil {
+		if err := in.removeServices(ctx, state); err != nil {
 			return err
 		}
+	}
+	if err := run(dashboardSteps, len(steps)); err != nil {
+		return err
 	}
 	if purgeData && state.D1DatabaseID != "" {
 		// Only now, with the dashboard gone, can no new tunnel appear. They go before
@@ -595,12 +664,14 @@ func (in *Installer) Uninstall(ctx context.Context, statePath string, purgeData 
 		}
 	}
 	state.AccessAudience, state.RateLimitRulesetID = "", ""
-	// Only the database is left, so the next init may choose any address in this account.
-	state.Hostname, state.ZoneID, state.ZoneName, state.TeamDomain = "", "", "", ""
+	state.Hostname, state.TeamDomain = "", ""
 	if state.D1DatabaseID != "" {
-		in.say("Kept the database. Run again with --purge-data to delete it.")
+		// The domain stays on record: the kept database lists addresses and device
+		// certificates in it, and a later --purge-data needs to know where they are.
+		in.say("Kept the database, the machines' tunnels and the addresses of services. Private services stay private, and timed public ones still close on time. Run again with --purge-data to remove all of it.")
 		return save()
 	}
+	state.ZoneID, state.ZoneName = "", ""
 	return removeFile(statePath)
 }
 

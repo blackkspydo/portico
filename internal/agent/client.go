@@ -32,7 +32,7 @@ var (
 	// ErrBadCode means the pairing code was wrong, already used, or too old.
 	ErrBadCode = errors.New("that code was not accepted. Codes work once and for ten minutes; create a new one in the dashboard")
 	// ErrNotRecognised means the dashboard does not know this machine's key.
-	ErrNotRecognised = errors.New("the dashboard does not recognise this machine. It may have been removed there; run `portico agent forget`, then pair again")
+	ErrNotRecognised = errors.New("the dashboard does not recognise this machine. It may have been removed there; run `portico agent forget`, then `portico join` again")
 	// ErrClock means the dashboard refused the request because this machine's clock is wrong.
 	ErrClock = errors.New("this machine's clock is wrong")
 	// ErrLoginWall means the address answered with a login page instead of the agent endpoint.

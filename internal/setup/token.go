@@ -67,7 +67,8 @@ func (in *Installer) ensureWorkerToken(ctx context.Context, state *State, record
 
 	in.say("Giving the dashboard its own limited Cloudflare access…")
 	soft := func(reason string, err error) error {
-		in.say("  Note: %s (%v).", reason, err)
+		// "Not done" rather than "Note": the step that is going did not happen.
+		in.say("  Not done: %s (%v).", reason, err)
 		in.say("  The dashboard works, but cannot manage machines yet. Run `portico init` again to retry.")
 		return nil
 	}

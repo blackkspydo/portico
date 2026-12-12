@@ -3,13 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --format=esm --target=es2022 --loader:.html=text --minify-syntax --outfile=../internal/bundle/dist/worker.js",
-    "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types src/*.test.ts"
+    "build": "pnpm run build:enrol && esbuild src/index.ts --bundle --format=esm --target=es2022 --loader:.html=text --loader:.txt=text --minify-syntax --outfile=../internal/bundle/dist/worker.js",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p enrol",
+    "test": "node --test --experimental-strip-types src/*.test.ts enrol/*.test.ts",
+    "build:enrol": "esbuild enrol/enrol.ts --bundle --format=iife --target=es2020 --minify --legal-comments=none --outfile=src/generated/enrol.txt"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5",
+    "@types/node-forge": "^1.3.14",
     "esbuild": "^0.25.0",
+    "node-forge": "^1.4.4",
+    "qrcode-generator": "^2.0.4",
     "typescript": "^5.7.0"
   }
 }

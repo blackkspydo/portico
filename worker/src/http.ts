@@ -19,19 +19,19 @@ export const forbidden = () => respond("Forbidden", 403, "text/plain; charset=ut
 const MAX_BODY_BYTES = 8 * 1024;
 
 /** Reads a small request body. Returns null when it is larger than any real request. */
-export async function readBody(request: Request): Promise<Uint8Array | null> {
+export async function readBody(request: Request, limit = MAX_BODY_BYTES): Promise<Uint8Array | null> {
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > MAX_BODY_BYTES) return null;
+  if (declared > limit) return null;
   if (!request.body) return new Uint8Array();
   // Read piece by piece and stop at the limit, so a body sent without a declared length
   // is never held in memory whole.
   const reader = request.body.getReader();
-  const bytes = new Uint8Array(MAX_BODY_BYTES);
+  const bytes = new Uint8Array(limit);
   let length = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return bytes.slice(0, length);
-    if (length + value.byteLength > MAX_BODY_BYTES) {
+    if (length + value.byteLength > limit) {
       await reader.cancel();
       return null;
     }

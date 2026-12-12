@@ -56,6 +56,7 @@ type DNSRecord struct {
 	Type    string `json:"type"`
 	Name    string `json:"name"`
 	Content string `json:"content"`
+	Comment string `json:"comment"`
 }
 
 func (c *Client) DNSRecordsByName(ctx context.Context, zoneID, name string) ([]DNSRecord, error) {
@@ -522,4 +523,36 @@ func (c *Client) DeleteTunnel(ctx context.Context, accountID, tunnelID string) e
 		return err
 	}
 	return c.call(ctx, http.MethodDelete, path, nil, nil)
+}
+
+func (c *Client) DeleteDNSRecord(ctx context.Context, zoneID, recordID string) error {
+	return c.call(ctx, http.MethodDelete, "/zones/"+seg(zoneID)+"/dns_records/"+seg(recordID), nil, nil)
+}
+
+// CertificateHostnames lists the hostnames on which Cloudflare asks visitors' browsers
+// for a client certificate from the domain's managed authority.
+func (c *Client) CertificateHostnames(ctx context.Context, zoneID string) ([]string, error) {
+	var out struct {
+		Hostnames []string `json:"hostnames"`
+	}
+	err := c.call(ctx, http.MethodGet, "/zones/"+seg(zoneID)+"/certificate_authorities/hostname_associations", nil, &out)
+	return out.Hostnames, err
+}
+
+func (c *Client) SetCertificateHostnames(ctx context.Context, zoneID string, hostnames []string) error {
+	body := map[string]any{"hostnames": hostnames}
+	return c.call(ctx, http.MethodPut, "/zones/"+seg(zoneID)+"/certificate_authorities/hostname_associations", body, nil)
+}
+
+func (c *Client) RevokeClientCertificate(ctx context.Context, zoneID, certificateID string) error {
+	return c.call(ctx, http.MethodDelete, "/zones/"+seg(zoneID)+"/client_certificates/"+seg(certificateID), nil, nil)
+}
+
+// SetWorkerSchedules replaces the times at which a Worker runs by itself.
+func (c *Client) SetWorkerSchedules(ctx context.Context, accountID, name string, crons []string) error {
+	body := make([]map[string]string, 0, len(crons))
+	for _, cron := range crons {
+		body = append(body, map[string]string{"cron": cron})
+	}
+	return c.call(ctx, http.MethodPut, "/accounts/"+seg(accountID)+"/workers/scripts/"+seg(name)+"/schedules", body, nil)
 }

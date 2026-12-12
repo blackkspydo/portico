@@ -8,3 +8,4 @@ node_modules/
 *.p12
 *.token
 .DS_Store
+worker/src/generated/
