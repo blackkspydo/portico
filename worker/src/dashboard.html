@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portico</title>
+<style>
+  :root { color-scheme: light dark; --fg: #16181d; --muted: #5d6470; --bg: #fafafa; --card: #fff; --line: #e3e5e8; --ok: #1a7f4b; --warn: #9a6200; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #eceef1; --muted: #9aa1ac; --bg: #0f1114; --card: #171a1f; --line: #2a2e35; --ok: #4cc38a; --warn: #e0a84a; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 640px; margin: 0 auto; padding: 48px 20px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; }
+  .muted { color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin-top: 20px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Portico</h1>
+  <p class="muted">Your control plane is running in your own Cloudflare account.</p>
+
+  <div class="card" id="status">
+    <div class="row"><span>Signed in as</span><span id="email" class="muted">…</span></div>
+    <div class="row"><span>Version</span><span id="version" class="muted">…</span></div>
+    <div class="row"><span>Cloudflare API access</span><span id="token" class="muted">…</span></div>
+  </div>
+
+  <div class="card">
+    <p><strong>No machines yet.</strong></p>
+    <p class="muted">Adding machines and services arrives in the next version of Portico.</p>
+  </div>
+</main>
+<script>
+  (async () => {
+    const set = (id, text, cls) => { const el = document.getElementById(id); el.textContent = text; if (cls) el.className = cls; };
+    try {
+      const res = await fetch("/api/me", { headers: { accept: "application/json" } });
+      if (!res.ok) throw new Error(String(res.status));
+      const me = await res.json();
+      set("email", me.email);
+      set("version", me.version);
+      set("token", me.apiTokenReady ? "Ready" : "Not set up", me.apiTokenReady ? "ok" : "warn");
+    } catch {
+      set("email", "Could not load. Refresh the page.", "warn");
+    }
+  })();
+</script>
+</body>
+</html>
