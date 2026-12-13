@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/blackkspydo/portico/internal/agent"
+	"github.com/blackkspydo/portico/internal/selfupdate"
 	"github.com/blackkspydo/portico/internal/service"
 	"github.com/blackkspydo/portico/internal/ui"
 )
@@ -112,6 +113,10 @@ func newHarness(t *testing.T, input string, interactive bool) *harness {
 		client, server := net.Pipe()
 		server.Close()
 		return client, nil
+	}
+	a.updater = func() *selfupdate.Updater {
+		t.Fatal("this test must not look for updates")
+		return nil
 	}
 	a.connect = func(context.Context) (*session, error) {
 		return nil, errors.New("this test must not log in to Cloudflare")

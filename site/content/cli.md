@@ -88,6 +88,16 @@ Shows the last lines of Portico's own log and of cloudflared's.
 
 Checks this computer for problems, and says how to fix each one. See [what it checks](troubleshooting.html#run-the-doctor).
 
+### portico update
+
+Replaces this `portico` with the newest release for this computer, after checking the download against the checksum published with the release. It changes nothing if this is already the newest version. Afterwards it says what else to bring up to date. See [Update](updating.html#update).
+
+| Option | What it does |
+|---|---|
+| `--check` | Only say whether a newer version exists |
+| `--version <version>` | Install this version instead of the newest, such as `0.1.1` |
+| `--yes` | Do not ask before replacing a `portico` that was built from source |
+
 ## Other
 
 ### portico uninstall

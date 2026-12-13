@@ -18,6 +18,7 @@ import (
 
 	"github.com/blackkspydo/portico/internal/agent"
 	"github.com/blackkspydo/portico/internal/cloudflared"
+	"github.com/blackkspydo/portico/internal/selfupdate"
 	"github.com/blackkspydo/portico/internal/service"
 	"github.com/blackkspydo/portico/internal/setup"
 	"github.com/blackkspydo/portico/internal/ui"
@@ -26,9 +27,8 @@ import (
 // Set at release time with -ldflags.
 var (
 	version = "dev"
-	// The default is a private development client: only members of the Cloudflare account
-	// that registered it can use it. Releases will ship a public client's ID. A client ID
-	// is an identifier, not a secret.
+	// Portico's public OAuth client, which anyone can log in to Cloudflare through. A
+	// client ID is an identifier, not a secret.
 	oauthClientID = "03c7132188fe319761e984a70d06c428"
 )
 
@@ -74,6 +74,8 @@ type app struct {
 	clockURL string
 	// dial opens a network connection, to see whether one can be opened.
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// updater finds and downloads releases of portico itself.
+	updater func() *selfupdate.Updater
 	// connect logs in to Cloudflare.
 	connect func(ctx context.Context) (*session, error)
 	now     func() time.Time
@@ -126,6 +128,9 @@ func newApp(in io.Reader, out, errOut io.Writer) *app {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	a.clockURL = clockReference
+	a.updater = func() *selfupdate.Updater {
+		return &selfupdate.Updater{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
+	}
 	a.dial = (&net.Dialer{Timeout: 8 * time.Second}).DialContext
 	a.connect = a.connectCloudflare
 	a.now = time.Now

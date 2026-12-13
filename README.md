@@ -99,6 +99,7 @@ portico status            # how this computer is set up and whether it is connec
 portico open              # open the dashboard in your browser
 portico logs              # what the background connection has been doing (-f to follow)
 portico doctor            # check this computer for problems, and say how to fix each one
+portico update            # replace this portico with the newest release (--check to only look)
 portico help <command>    # a command's options, with an example
 ```
 

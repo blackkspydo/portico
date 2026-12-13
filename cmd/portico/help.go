@@ -139,6 +139,15 @@ func init() {
 			run:     (*app).cmdDoctor,
 		},
 		{
+			name: "update", group: groupDaily,
+			summary: "Replace this portico with the newest version",
+			detail: "Downloads the newest release for this computer from Portico's GitHub releases, checks it against the release's checksum, and puts it where this portico is installed. " +
+				"Afterwards it says what else to bring up to date: your dashboard, with `portico init`, and the background connection, with `portico up --background`.\n\n" +
+				"With --check it only says whether a newer version exists.",
+			example: "portico update", exampleNote: "Installs the newest version, if this is not it.",
+			run: (*app).cmdUpdate,
+		},
+		{
 			name: "uninstall", group: groupOther,
 			summary: "Remove Portico from your Cloudflare account",
 			detail:  "Removes what `portico init` created in your Cloudflare account. The database, with your list of machines, is kept unless you pass --purge-data.",

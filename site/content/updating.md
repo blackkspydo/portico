@@ -8,11 +8,23 @@ order: 4
 
 Portico has two parts, and each updates on its own.
 
-**The command.** Install it again the same way you installed it. The [install script](getting-started.html#1-install-the-command) replaces the file with the latest release. Then restart the background connection so the new version is the one running:
+**The command.** On each computer that has it:
+
+```sh
+portico update
+```
+
+This downloads the newest release for that computer from Portico's GitHub releases, checks it against the checksum published with the release, and replaces the `portico` file. If a newer version is not out, it says so and changes nothing. `portico update --check` only tells you whether one is.
+
+If `portico` is installed somewhere only an administrator may write, such as `/usr/local/bin`, run `sudo portico update`.
+
+A background connection keeps running the old version until it is restarted. Start it again the way you first did:
 
 ```sh
 portico up --background
 ```
+
+`portico update` arrived in version 0.1.2. On an older version, run the [install script](getting-started.html#1-install-the-command) again instead; it replaces the file with the latest release.
 
 **The dashboard.** The dashboard's code is inside the `portico` command. After updating the command, run setup again on the computer that set Portico up:
 

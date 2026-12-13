@@ -25,6 +25,7 @@ Day to day
   open    Open your dashboard in the browser
   logs    Show what the background connection has been doing
   doctor  Check this computer for problems and say how to fix them
+  update  Replace this portico with the newest version
 
 Other
   uninstall  Remove Portico from your Cloudflare account
