@@ -1,5 +1,6 @@
 ---
 title: Get started
+search: Get started: install Portico and open your first service
 description: Install Portico, set up your dashboard, and open your first service from another device.
 section: Start
 order: 2

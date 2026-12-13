@@ -1,5 +1,6 @@
 ---
 title: Services
+search: Services: private addresses and public links
 description: Give an app on one of your machines a private address, or a public link that closes by itself.
 section: Guides
 order: 2

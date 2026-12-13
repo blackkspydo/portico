@@ -23,11 +23,32 @@ A page of the docs starts with a few lines of front matter:
 ```
 ---
 title: Machines
-description: One sentence, shown to search engines.
+search: Machines: connect a home server or Raspberry Pi   # optional: a longer title for search results
+description: One sentence, shown to search engines and on the page's link preview.
 section: Guides        # Start, Guides, Reference or Project
 order: 1               # its place within the section
 ---
 ```
+
+## Search engines and link previews
+
+Every page gets its title and description, the address search engines should use for it,
+the tags link previews read (Open Graph and Twitter), and a description of itself in
+schema.org's vocabulary. All of that is written by `seo.go`. The pages outside the docs
+are described in `rootMeta` there; a page of the docs is described by its front matter.
+The build also writes `sitemap.xml` and `robots.txt`, and `404.html`, which makes an
+address with no page answer "not found" instead of showing the front page.
+
+The picture in a link preview is made per page, 1200×630, in `static/og/`. Its file name
+includes a hash of the title and description it shows, so after changing either the build
+stops and says to make the pictures again:
+
+```sh
+make og       # from the repository's root; needs Node.js and Chrome
+```
+
+Commit the pictures it adds and removes. To change how they look, edit `cardTemplate` in
+`seo.go` and raise `cardVersion`.
 
 ## Publishing
 

@@ -1,5 +1,6 @@
 ---
 title: Security
+search: Security model: how private services stay private
 description: The rules Portico follows to keep a private service private, who you have to trust, and the risks that remain.
 section: Project
 order: 2

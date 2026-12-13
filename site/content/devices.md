@@ -1,5 +1,6 @@
 ---
 title: Devices
+search: Devices: certificates for your phone and laptop
 description: Add the phones and laptops that may open your private services, and take one away again.
 section: Guides
 order: 3

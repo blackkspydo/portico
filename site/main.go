@@ -31,8 +31,11 @@ import (
 
 // page is one file of the site.
 type page struct {
-	Slug        string // "machines"; the file is machines.html
-	Title       string
+	Slug  string // "machines"; the file is machines.html
+	Title string
+	// Search is a longer title for search results and link previews, where the page is
+	// seen without the menu around it. Optional.
+	Search      string
 	Description string
 	Section     string
 	Order       int
@@ -52,7 +55,7 @@ var extra = []struct {
 	path string
 	page page
 }{
-	{"../docs/API.md", page{Slug: "api", Title: "Dashboard API", Section: "Reference", Order: 2,
+	{"../docs/API.md", page{Slug: "api", Title: "Dashboard API", Search: "Dashboard API reference", Section: "Reference", Order: 2,
 		Description: "The HTTP API between the dashboard page, the Worker and the machines."}},
 }
 
@@ -70,15 +73,17 @@ var markdown = goldmark.New(
 
 func main() {
 	out := flag.String("out", "_site", "the folder to write the site into")
+	cards := flag.String("cards", "", "instead of the site, write the pages that og.mjs turns into pictures into this `folder`")
 	flag.Parse()
-	if err := build(*out); err != nil {
+	if err := build(*out, *cards); err != nil {
 		fmt.Fprintln(os.Stderr, "site:", err)
 		os.Exit(1)
 	}
 }
 
-func build(out string) error {
+func build(out, cards string) error {
 	var pages []*page
+	sources := map[string]string{}
 	files, err := filepath.Glob("content/*.md")
 	if err != nil {
 		return err
@@ -88,6 +93,7 @@ func build(out string) error {
 		if err != nil {
 			return err
 		}
+		sources[p.Slug] = file
 		pages = append(pages, p)
 	}
 	for _, e := range extra {
@@ -95,6 +101,7 @@ func build(out string) error {
 		if err != nil {
 			return err
 		}
+		sources[p.Slug] = e.path
 		pages = append(pages, p)
 	}
 	rank := map[string]int{}
@@ -113,16 +120,37 @@ func build(out string) error {
 		}
 		return a.Order < b.Order
 	})
+	// What every page says about itself to search engines and link previews.
+	var all []meta
+	for _, m := range rootMeta {
+		all = append(all, m)
+	}
+	for _, p := range pages {
+		if p.Description == "" {
+			return fmt.Errorf("%s: a page needs a description, for search engines and link previews", p.Slug)
+		}
+		all = append(all, docMeta(p, sources[p.Slug]))
+	}
+	if cards != "" {
+		return writeCards(cards, all)
+	}
+	if err := checkCards(all); err != nil {
+		return err
+	}
 	// The pages outside the docs are finished HTML that share a header and footer.
 	rootPages := map[string]string{}
-	for file, source := range map[string]string{"index.html": "landing.html", "architecture.html": "architecture.html"} {
-		t, err := template.ParseFiles("chrome.html", source)
+	for file, m := range rootMeta {
+		t, err := template.ParseFiles("chrome.html", m.Source)
+		if err != nil {
+			return err
+		}
+		tags, err := head(m)
 		if err != nil {
 			return err
 		}
 		var buf bytes.Buffer
-		if err := t.ExecuteTemplate(&buf, source, nil); err != nil {
-			return fmt.Errorf("%s: %w", source, err)
+		if err := t.ExecuteTemplate(&buf, m.Source, map[string]any{"Head": tags}); err != nil {
+			return fmt.Errorf("%s: %w", m.Source, err)
 		}
 		rootPages[file] = buf.String()
 	}
@@ -164,7 +192,11 @@ func build(out string) error {
 		menu = append(menu, g)
 	}
 	for i, p := range pages {
-		data := map[string]any{"Page": p, "Menu": menu}
+		tags, err := head(docMeta(p, sources[p.Slug]))
+		if err != nil {
+			return err
+		}
+		data := map[string]any{"Page": p, "Menu": menu, "Head": tags}
 		if i > 0 {
 			data["Previous"] = pages[i-1]
 		}
@@ -190,6 +222,12 @@ func build(out string) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(out, "install.sh"), installer, 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(out, "sitemap.xml"), siteMap(all), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(out, "robots.txt"), []byte(robots), 0o644); err != nil {
 		return err
 	}
 	fmt.Printf("Wrote %d pages and %d pages of docs to %s\n", len(rootPages), len(pages), out)
@@ -219,6 +257,8 @@ func load(path string, p page) (*page, error) {
 			switch strings.TrimSpace(key) {
 			case "title":
 				p.Title = value
+			case "search":
+				p.Search = value
 			case "description":
 				p.Description = value
 			case "section":

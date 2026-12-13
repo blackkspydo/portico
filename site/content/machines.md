@@ -1,5 +1,6 @@
 ---
 title: Machines
+search: Machines: connect a home server or Raspberry Pi
 description: Add a machine to Portico, keep it connected, and decide which of its ports may be served.
 section: Guides
 order: 1

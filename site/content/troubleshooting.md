@@ -1,5 +1,6 @@
 ---
 title: Troubleshooting
+search: Troubleshooting connections and private addresses
 description: What to check when a machine will not connect, a service will not start, or a private address will not open.
 section: Guides
 order: 5

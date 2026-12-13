@@ -1,5 +1,6 @@
 ---
 title: How it works
+search: How Portico works with Cloudflare Tunnel and mTLS
 description: The parts of Portico, what it creates in your Cloudflare account, and the path a request takes to reach your app.
 section: Project
 order: 1

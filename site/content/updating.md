@@ -1,5 +1,6 @@
 ---
 title: Update and remove
+search: Update or uninstall Portico
 description: Update the dashboard and the command, and remove Portico from a machine or from your Cloudflare account.
 section: Guides
 order: 4

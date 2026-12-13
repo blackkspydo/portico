@@ -1,6 +1,7 @@
 ---
 title: Command reference
-description: Every portico command and option, with examples.
+search: Command reference: every portico command and option
+description: Every portico command and option, with examples. init, join, up, down, status, open, logs, doctor, update and uninstall.
 section: Reference
 order: 1
 ---

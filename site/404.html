@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<base href="/">
+{{.Head}}<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="landing.css">
+</head>
+<body class="landing">
+<a class="skip" href="#main">Skip to the page</a>
+{{template "header" ""}}
+
+<main id="main">
+<section class="hero small">
+  <p class="eyebrow">404</p>
+  <h1>There is no page at this address</h1>
+  <p class="lede">It may have moved, or the link may be mistyped. These are good places to start again.</p>
+  <div class="buttons">
+    <a class="button primary" href="index.html">Home</a>
+    <a class="button" href="docs/index.html">Documentation</a>
+    <a class="button" href="docs/getting-started.html">Get started</a>
+  </div>
+</section>
+</main>
+
+{{template "footer"}}
+<script src="site.js" defer></script>
+</body>
+</html>
