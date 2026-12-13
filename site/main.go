@@ -53,6 +53,8 @@ var extra = []struct {
 		Description: "The HTTP API between the dashboard page, the Worker and the machines."}},
 }
 
+const installScript = "../scripts/install.sh"
+
 var markdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
 	goldmark.WithParserOptions(parser.WithAutoHeadingID()),
@@ -148,11 +150,17 @@ func build(out string) error {
 			return err
 		}
 	}
-	// GitHub Pages treats folders that start with an underscore specially unless told not to.
-	if err := os.WriteFile(filepath.Join(out, ".nojekyll"), nil, 0o644); err != nil {
+	if err := copyTree("static", out); err != nil {
 		return err
 	}
-	if err := copyTree("static", out); err != nil {
+	// The site also serves the installer, so that the command people paste is short:
+	//   curl -fsSL https://<the site>/install.sh | sh
+	// It is copied from scripts/ so there is only ever one installer.
+	installer, err := os.ReadFile(installScript)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(out, "install.sh"), installer, 0o644); err != nil {
 		return err
 	}
 	fmt.Printf("Wrote %d pages to %s\n", len(pages), out)

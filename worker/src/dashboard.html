@@ -1044,7 +1044,7 @@ async function pairing(device) {
       } catch {instructions.append(sub('The QR code couldn’t load. Use the link below.'))}
       instructions.append(box(invite.url,'invite link'),box(invite.code,'invite code'))
     } else {
-      instructions.append(p('On Linux or macOS, install Portico if needed.'),box('curl -fsSL https://raw.githubusercontent.com/blackkspydo/portico/main/scripts/install.sh | sh'),
+      instructions.append(p('On Linux or macOS, install Portico if needed.'),box('curl -fsSL https://portico.blackkspydo.com/install.sh | sh'),
         p('On Windows, download Portico from ',link('https://github.com/blackkspydo/portico/releases','GitHub Releases'),'.'),
         p('Run this command on the other computer.'),box('portico join https://'+state.hostname),
         p('Enter this code when prompted.'),div('code spread',invite.code,copy(invite.code,'pairing code')))

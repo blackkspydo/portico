@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the portico command on Linux and macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/blackkspydo/portico/main/scripts/install.sh | sh
+#   curl -fsSL https://portico.blackkspydo.com/install.sh | sh
 #
 # It downloads the release for this computer, checks it against the release's
 # checksums.txt, and puts one file, "portico", in ~/.local/bin (or /usr/local/bin
@@ -219,7 +219,7 @@ main() {
 	if ! mkdir -p "$dir" 2>/dev/null; then
 		fail "Could not create $dir." \
 			"Choose a directory you can write to and run this again, for example:" \
-			"  curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | PORTICO_INSTALL_DIR=\"\$HOME/bin\" sh"
+			"  curl -fsSL https://portico.blackkspydo.com/install.sh | PORTICO_INSTALL_DIR=\"\$HOME/bin\" sh"
 	fi
 	# Copied in under another name and then renamed, so a portico that is running
 	# keeps working and a half-written file is never left under the real name.
@@ -227,7 +227,7 @@ main() {
 	if ! cp "$tmp/portico" "$staged" 2>/dev/null || ! chmod 755 "$staged" || ! mv -f "$staged" "$dir/portico"; then
 		fail "Could not write to $dir." \
 			"Choose a directory you can write to and run this again, for example:" \
-			"  curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | PORTICO_INSTALL_DIR=\"\$HOME/bin\" sh"
+			"  curl -fsSL https://portico.blackkspydo.com/install.sh | PORTICO_INSTALL_DIR=\"\$HOME/bin\" sh"
 	fi
 	staged=""
 

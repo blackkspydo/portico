@@ -7,7 +7,7 @@ Cloudflare Tunnel, running entirely in your own Cloudflare account.
 > certificates work and are tested against a real Cloudflare account. The VPN route and sharing with
 > named people are not built. See [docs/PLAN.md](docs/PLAN.md).
 
-**Documentation: <https://blackkspydo.github.io/portico/>**
+**Documentation: <https://portico.blackkspydo.com>**
 
 ## What it does
 
@@ -37,10 +37,10 @@ named people by email.
 On Linux and macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/blackkspydo/portico/main/scripts/install.sh | sh
+curl -fsSL https://portico.blackkspydo.com/install.sh | sh
 ```
 
-That downloads the release for your computer, checks it against the release's `checksums.txt`, and
+The script is [scripts/install.sh](scripts/install.sh), served by the documentation site. It downloads the release for your computer, checks it against the release's `checksums.txt`, and
 puts one file, `portico`, in `~/.local/bin` (or `/usr/local/bin` when run as root). It never uses
 sudo. Set `PORTICO_VERSION=v0.1.0` to pick a release, or `PORTICO_INSTALL_DIR` to pick the place.
 

@@ -19,7 +19,7 @@ You need:
 On Linux and macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/blackkspydo/portico/main/scripts/install.sh | sh
+curl -fsSL https://portico.blackkspydo.com/install.sh | sh
 ```
 
 That downloads the release for your computer, checks it against the release's `checksums.txt`, and puts one file, `portico`, in `~/.local/bin` (or `/usr/local/bin` when run as root). It never uses sudo.
