@@ -26,15 +26,19 @@ portico up --background
 
 `portico update` arrived in version 0.1.2. On an older version, run the [install script](getting-started.html#1-install-the-command) again instead; it replaces the file with the latest release.
 
-**The dashboard.** The dashboard's code is inside the `portico` command. After updating the command, run setup again on the computer that set Portico up:
+**The dashboard.** The dashboard's code is inside the `portico` command, so a new command usually carries a new dashboard. On the computer that set Portico up, `portico update` takes care of it: after replacing the command it checks the dashboard, says which version it is from and which it will become, and asks before publishing. Publishing needs your Cloudflare login. Your machines, services and devices are kept, and who can open the dashboard stays the same.
+
+If the dashboard is already current, nothing is said and there is no login. Running `portico update` when the command is already the newest still checks the dashboard, so it is the one command to run either way.
+
+You can also do this step on its own:
 
 ```sh
 portico init
 ```
 
-It says which version your dashboard is from and which it will become, and that who can open it stays the same. Your machines, services and devices are kept.
+It stops without logging in when there is nothing to update. `portico status` tells you when the dashboard is older than the command. To publish it again regardless, for example after something was changed by hand in Cloudflare, run `portico init --force`. To update the command and leave the dashboard alone, run `portico update --no-dashboard`.
 
-If the dashboard is already the one in this `portico`, it says so and stops without logging in to Cloudflare. `portico status` tells you when the dashboard is older than the command. To publish it again regardless, for example after something was changed by hand in Cloudflare, run `portico init --force`.
+Where there is no terminal to ask on, such as in a script, `portico update` replaces the command only and reminds you to run `portico init`.
 
 ## Stop using a machine
 

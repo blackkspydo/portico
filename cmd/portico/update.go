@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/blackkspydo/portico/internal/agent"
+	"github.com/blackkspydo/portico/internal/bundle"
 	"github.com/blackkspydo/portico/internal/selfupdate"
 	"github.com/blackkspydo/portico/internal/setup"
 	"github.com/blackkspydo/portico/internal/ui"
@@ -25,6 +26,7 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) error {
 	checkOnly := fs.Bool("check", false, "only say whether a newer version exists; change nothing")
 	wanted := fs.String("version", "", "install this `version` instead of the newest, such as 0.1.1")
 	yes := fs.Bool("yes", false, "do not ask before replacing a portico that was built from source")
+	noDashboard := fs.Bool("no-dashboard", false, "leave the dashboard as it is, even if it is older than the command")
 	if _, err := a.parse(me, fs, args, 0); err != nil {
 		return helpOK(err)
 	}
@@ -63,10 +65,10 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) error {
 		} else {
 			p.Success("Portico %s is the newest version", version)
 		}
-		return nil
+		return a.dashboardAfterUpdate(ctx, "", *checkOnly || *noDashboard)
 	case comparable && order > 0 && *wanted == "":
 		p.Success("Portico %s is newer than the newest release, %s", version, target)
-		return nil
+		return a.dashboardAfterUpdate(ctx, "", *checkOnly || *noDashboard)
 	}
 	if *checkOnly {
 		if comparable {
@@ -139,27 +141,72 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) error {
 	}
 	p.Detail("Installed at %s", path)
 
-	// The program is new, but two things made by the old one may still be around: the
-	// dashboard it published, and a background connection that is still running it.
-	var next []ui.Suggestion
-	if statePath, err := (&commonFlags{name: "portico"}).resolveState(); err == nil {
-		if state, err := setup.LoadState(statePath); err == nil && state != nil && state.Hostname != "" {
-			next = append(next, ui.Suggestion{Command: "portico init", Why: "Update the dashboard at " + state.Hostname + " to match"})
-		}
-	}
+	// The program is new, but a background connection may still be running the old one.
+	// It is not restarted here: the options it was started with are not known.
 	if status, ok := a.backgroundStatus(ctx); ok && status.Installed {
 		why := "Restart the background connection, which still runs the old version"
 		if !status.Running {
 			why = "Start the background connection, on the new version"
 		}
-		next = append(next, ui.Suggestion{Command: "portico up --background", Why: why})
+		p.Next(ui.Suggestion{Command: "portico up --background", Why: why})
 	} else if identity, err := resolveIdentity(""); err == nil {
 		if id, err := agent.LoadIdentity(identity); err == nil && id != nil && id.MachineID != "" {
 			p.Note("If %s is running in another window, stop it with Ctrl-C and start it again to use the new version.", ui.Cmd("portico up"))
 		}
 	}
-	if len(next) > 0 {
-		p.Next(next...)
+	return a.dashboardAfterUpdate(ctx, path, *noDashboard)
+}
+
+// dashboardAfterUpdate brings the dashboard up to date with the command, on the
+// computer that set Portico up. The dashboard's code is inside the command, so a new
+// command usually means a new dashboard to publish.
+//
+// fresh is the program that was just installed, or empty when this one is already the
+// newest. Publishing is left to `portico init`, which knows whether there is anything
+// to do, says what it will change, and asks first.
+func (a *app) dashboardAfterUpdate(ctx context.Context, fresh string, skip bool) error {
+	statePath, err := (&commonFlags{name: "portico"}).resolveState()
+	if err != nil {
+		return nil
+	}
+	state, err := setup.LoadState(statePath)
+	if err != nil || state == nil || state.Hostname == "" {
+		return nil
+	}
+	p := a.out
+	// This program can tell for itself. A freshly installed one has to be asked.
+	if fresh == "" && state.DashboardHash == bundle.Hash() {
+		return nil
+	}
+	later := ui.Suggestion{Command: "portico init", Why: "Update the dashboard at " + state.Hostname + " to match"}
+	switch {
+	case skip:
+		if fresh != "" || state.DashboardHash != bundle.Hash() {
+			p.Next(later)
+		}
+		return nil
+	case !a.ask.Interactive():
+		// Publishing needs a login in the browser and an answer to a question.
+		p.Blank()
+		p.Note("The dashboard was not updated, because there is no terminal here to ask on.")
+		p.Next(later)
+		return nil
+	}
+	p.Blank()
+	if fresh == "" {
+		p.Line("Your dashboard is older than this portico.")
+		return a.cmdInit(ctx, nil)
+	}
+	p.Line("Checking whether your dashboard needs updating too.")
+	if err := a.runPortico(ctx, fresh, "init"); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// The command itself is updated, and init has said what went wrong.
+		p.Blank()
+		p.Warn("The dashboard was not updated.")
+		p.Next(later)
+		return errShown
 	}
 	return nil
 }

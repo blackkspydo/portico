@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/blackkspydo/portico/internal/bundle"
 	"github.com/blackkspydo/portico/internal/selfupdate"
 	"github.com/blackkspydo/portico/internal/setup"
 )
@@ -216,4 +218,87 @@ func TestUpdateWhereItMayNotWrite(t *testing.T) {
 		t.Fatalf("exit 0\n%s", f.out)
 	}
 	contains(t, f.errs.String(), "not allowed to change", "sudo portico update")
+}
+
+// dashboardFrom records, on this computer, a dashboard published from the given bundle.
+func (f *updateFixture) dashboardFrom(hash, from string) {
+	f.t.Helper()
+	f.setUp("portico.example.com")
+	state, err := setup.LoadState(f.statePath())
+	if err != nil || state == nil {
+		f.t.Fatalf("no state: %v", err)
+	}
+	state.DashboardHash, state.DashboardVersion = hash, from
+	if err := setup.SaveState(f.statePath(), state); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestUpdateAlsoUpdatesTheDashboard(t *testing.T) {
+	// After installing a new portico, the new one is asked to look at the dashboard:
+	// only it knows which dashboard it carries.
+	f := newUpdateFixture(t, "0.1.1", "v0.2.0", "", true)
+	f.dashboardFrom("0123456789abcdef", "0.1.1")
+	if code := f.run("update"); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, f.out, f.errs)
+	}
+	if len(f.ran) != 1 || !strings.HasSuffix(f.ran[0], string(filepath.Separator)+"portico init") {
+		t.Fatalf("ran %q, want the new portico's init", f.ran)
+	}
+	if f.installed() != newProgram {
+		t.Fatal("init was run before the new program was in place")
+	}
+
+	// A computer that did not set Portico up has no dashboard to update.
+	f = newUpdateFixture(t, "0.1.1", "v0.2.0", "", true)
+	if code := f.run("update"); code != 0 || len(f.ran) != 0 {
+		t.Fatalf("exit %d, ran %q", code, f.ran)
+	}
+
+	// --no-dashboard leaves it, and says how to do it later.
+	f = newUpdateFixture(t, "0.1.1", "v0.2.0", "", true)
+	f.dashboardFrom("0123456789abcdef", "0.1.1")
+	if code := f.run("update", "--no-dashboard"); code != 0 || len(f.ran) != 0 {
+		t.Fatalf("exit %d, ran %q", code, f.ran)
+	}
+	contains(t, f.out.String(), "portico init")
+
+	// If updating the dashboard fails, the command is still updated, and it says so.
+	f = newUpdateFixture(t, "0.1.1", "v0.2.0", "", true)
+	f.dashboardFrom("0123456789abcdef", "0.1.1")
+	f.ranErr = errors.New("exit status 1")
+	if code := f.run("update"); code == 0 {
+		t.Fatal("a failed dashboard update was reported as success")
+	}
+	contains(t, f.out.String(), "Portico is now 0.2.0", "The dashboard was not updated.")
+}
+
+func TestUpdateWithTheNewestCommandStillChecksTheDashboard(t *testing.T) {
+	// The command is the newest, but the dashboard was published by an older one.
+	f := newUpdateFixture(t, "0.2.0", "v0.2.0", "n\n", true)
+	f.dashboardFrom("0123456789abcdef", "0.1.1")
+	f.fakeCloudflare(zone("example.com", "active"))
+	if code := f.run("update"); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, f.out, f.errs)
+	}
+	contains(t, f.out.String(), "Portico 0.2.0 is the newest version", "Your dashboard is older than this portico.",
+		"The dashboard there is from Portico 0.1.1. This replaces it with the one from 0.2.0.", "Go ahead?", "Nothing was changed.")
+
+	// With both current there is nothing to say and no login.
+	f = newUpdateFixture(t, "0.2.0", "v0.2.0", "", true)
+	f.dashboardFrom(bundle.Hash(), "0.2.0")
+	if code := f.run("update"); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, f.out, f.errs)
+	}
+	if strings.Contains(f.out.String(), "dashboard") {
+		t.Fatalf("the dashboard was mentioned though it is current:\n%s", f.out)
+	}
+
+	// --check never changes anything, but does say the dashboard is behind.
+	f = newUpdateFixture(t, "0.2.0", "v0.2.0", "", true)
+	f.dashboardFrom("0123456789abcdef", "0.1.1")
+	if code := f.run("update", "--check"); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, f.out, f.errs)
+	}
+	contains(t, f.out.String(), "portico init")
 }

@@ -74,6 +74,9 @@ type app struct {
 	clockURL string
 	// dial opens a network connection, to see whether one can be opened.
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// runPortico runs another copy of this program in this terminal, such as the one
+	// an update just installed.
+	runPortico func(ctx context.Context, path string, args ...string) error
 	// updater finds and downloads releases of portico itself.
 	updater func() *selfupdate.Updater
 	// connect logs in to Cloudflare.
@@ -128,6 +131,11 @@ func newApp(in io.Reader, out, errOut io.Writer) *app {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	a.clockURL = clockReference
+	a.runPortico = func(ctx context.Context, path string, args ...string) error {
+		cmd := exec.CommandContext(ctx, path, args...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
+		return cmd.Run()
+	}
 	a.updater = func() *selfupdate.Updater {
 		return &selfupdate.Updater{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
 	}

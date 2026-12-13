@@ -57,12 +57,15 @@ func isolate(t *testing.T) string {
 // harness is an app whose every way out to the real world is a fake.
 type harness struct {
 	*app
-	t       *testing.T
-	out     *lockedBuffer
-	errs    *lockedBuffer
-	home    string
-	clock   time.Time
-	opened  []string
+	t      *testing.T
+	out    *lockedBuffer
+	errs   *lockedBuffer
+	home   string
+	clock  time.Time
+	opened []string
+	// ran lists the other copies of portico that were run, and ranErr is how they end.
+	ran     []string
+	ranErr  error
 	service *fakeService
 	// cloudflared is where the pretend cloudflared is. Empty means it is not installed.
 	cloudflared string
@@ -113,6 +116,10 @@ func newHarness(t *testing.T, input string, interactive bool) *harness {
 		client, server := net.Pipe()
 		server.Close()
 		return client, nil
+	}
+	a.runPortico = func(_ context.Context, path string, args ...string) error {
+		h.ran = append(h.ran, path+" "+strings.Join(args, " "))
+		return h.ranErr
 	}
 	a.updater = func() *selfupdate.Updater {
 		t.Fatal("this test must not look for updates")
