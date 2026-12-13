@@ -1,0 +1,146 @@
+/* The landing page. Colours, type, buttons and cards come from style.css. */
+.landing main {padding:0; max-width:none}
+.landing section {max-width:1080px; margin:0 auto; padding:72px 24px}
+.landing h2 {font-size:clamp(26px,3.4vw,34px); letter-spacing:-1.1px; line-height:1.15; margin:0 0 16px; max-width:20em}
+.landing h3 {margin:0 0 6px; color:var(--ink)}
+.landing section p {max-width:38em}
+.landing section p, .landing section li {color:var(--muted)}
+.landing main a:not(.button) {color:var(--accent); font-weight:550; text-decoration-color:color-mix(in srgb,var(--accent) 35%,transparent)}
+.landing main a:not(.button):hover {text-decoration-color:currentColor}
+.landing .links a[href^="#"] {display:inline-block}
+
+/* Hero */
+.landing .hero {text-align:center; padding-top:84px; padding-bottom:36px}
+.eyebrow {
+  display:inline-block; margin:0 0 22px; padding:5px 13px; border-radius:99px;
+  font-size:13.5px; font-weight:600; color:var(--accent)!important; background:var(--warm);
+}
+.hero h1 {font-size:clamp(36px,6.4vw,64px); letter-spacing:-.04em; line-height:1.04; max-width:14em; margin:0 auto 22px; text-wrap:balance}
+.hero .lede {font-size:clamp(17px,2vw,20px); line-height:1.5; margin:0 auto 30px; max-width:34em; text-wrap:pretty}
+.install {
+  display:inline-flex; align-items:center; gap:10px; max-width:100%;
+  padding:7px 7px 7px 18px; border-radius:13px; border:1px solid var(--edge); background:var(--surface);
+  box-shadow:0 1px 2px #18181408, 0 8px 24px -14px #18181430;
+}
+.install code {background:none; padding:0; font-size:14.5px; white-space:nowrap; overflow-x:auto; scrollbar-width:none}
+.install code::before {content:"$ "; color:var(--muted); user-select:none}
+.install button {
+  flex:none; font:inherit; font-size:14px; font-weight:600; padding:8px 14px; border-radius:9px;
+  border:0; background:var(--ink); color:var(--surface); cursor:pointer;
+}
+.install button:hover {background:var(--accent)}
+.under {font-size:14px; margin:12px auto 0!important}
+.hero .buttons {justify-content:center; margin-top:26px}
+.buttons {display:flex; flex-wrap:wrap; gap:10px}
+a.button {
+  display:inline-flex; align-items:center; min-height:46px; padding:10px 20px; border-radius:11px;
+  font-weight:600; font-size:15.5px; text-decoration:none; color:var(--ink);
+  border:1px solid var(--edge); background:var(--surface);
+}
+a.button:hover {border-color:var(--muted)}
+a.button.primary {background:var(--ink); color:var(--surface); border-color:transparent}
+a.button.primary:hover {background:var(--accent)}
+
+/* Screenshot */
+.landing .showcase {padding-top:20px; padding-bottom:40px; position:relative}
+.showcase::before {
+  content:""; position:absolute; inset:8% 6% 22%; z-index:-1; border-radius:50%;
+  background:radial-gradient(closest-side,color-mix(in srgb,var(--brand) 26%,transparent),transparent); filter:blur(40px);
+}
+.shot {border:1px solid var(--edge); border-radius:16px; overflow:hidden; background:var(--surface); box-shadow:0 30px 70px -34px #18181466}
+.shot img {display:block; width:100%; height:auto}
+.caption {font-size:13.5px; text-align:center; margin:14px auto 0!important}
+
+/* Tinted full-width sections */
+.landing .band {max-width:none; background:var(--soft); border-block:1px solid var(--line)}
+.band > * {max-width:1032px; margin-left:auto; margin-right:auto}
+.split {display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:56px; align-items:center}
+.wide-lede {font-size:18px; max-width:44em!important}
+
+.compare {display:grid; grid-template-columns:1fr 1fr; gap:14px}
+.compare > div {padding:20px; border-radius:14px; border:1px solid var(--line); background:var(--surface)}
+.compare > div:last-child {border-color:color-mix(in srgb,var(--brand) 45%,var(--line))}
+.compare h3 {font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin-bottom:10px}
+.compare > div:last-child h3 {color:var(--accent)}
+.compare ul {list-style:none; margin:0; padding:0; font-size:14.5px; line-height:1.45}
+.compare li {position:relative; padding-left:22px; margin:9px 0}
+.compare li::before {position:absolute; left:0; font-weight:700}
+.minus li::before {content:"–"; color:var(--muted)}
+.plus li {color:var(--ink)!important}
+.plus li::before {content:"✓"; color:var(--green)}
+
+/* Three steps */
+.how {list-style:none; margin:28px 0 0; padding:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px}
+.how li {margin:0; padding:24px; border:1px solid var(--line); border-radius:16px; background:var(--surface); display:flex; flex-direction:column}
+.how .n {
+  width:32px; height:32px; border-radius:50%; display:grid; place-items:center; margin-bottom:16px;
+  background:var(--warm); color:var(--accent); font-weight:700; font-size:15px;
+}
+.how h3 {font-size:18px}
+.how p {font-size:15px; line-height:1.55; margin-bottom:18px}
+.how pre {margin-top:auto; padding:11px 14px; font-size:13px}
+.how pre code {font-size:13px; white-space:pre-wrap; word-break:break-all}
+
+/* Who gets in */
+.gate {border:1px solid var(--line); border-radius:16px; background:var(--surface); overflow:hidden; box-shadow:0 20px 50px -34px #18181455}
+.gate-address {display:flex; align-items:center; gap:9px; padding:14px 18px; border-bottom:1px solid var(--line); background:var(--soft); color:var(--green)}
+.gate-address code {background:none; padding:0; color:var(--ink); font-size:14.5px}
+.gate ul {list-style:none; margin:0; padding:4px 18px}
+.gate li {display:flex; justify-content:space-between; align-items:center; margin:0; padding:13px 0; border-bottom:1px solid var(--line); color:var(--ink)!important; font-size:15.5px}
+.gate li:last-child {border-bottom:0}
+.gate b {font:600 13px/1 ui-monospace,SFMono-Regular,Menlo,monospace; padding:6px 9px; border-radius:7px}
+.gate .ok {color:var(--green); background:var(--mint)}
+.gate .no {color:var(--red); background:var(--rose)}
+
+.landing .cards {margin-top:26px}
+.landing .cards li {padding:22px}
+
+/* Where things live */
+.flow {display:grid; grid-template-columns:1fr 44px 1.25fr 44px 1fr; align-items:stretch; margin-top:30px; margin-bottom:26px}
+.flow > div {padding:20px; border-radius:14px; border:1px solid var(--line); background:var(--surface); display:flex; flex-direction:column; gap:3px}
+.flow .mid {border-color:color-mix(in srgb,var(--brand) 45%,var(--line)); background:color-mix(in srgb,var(--warm) 55%,var(--surface))}
+.flow small {font-size:12px; font-weight:650; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}
+.flow strong {font-size:17px; letter-spacing:-.2px}
+.flow span {font-size:14px; color:var(--muted); line-height:1.45}
+.flow i {align-self:center; height:2px; background:var(--edge); position:relative; margin:0 6px}
+.flow i::before, .flow i::after {content:""; position:absolute; top:-4px; border:5px solid transparent}
+.flow i::after {right:-7px; border-left-color:var(--edge)}
+.flow i::before {left:-7px; border-right-color:var(--edge)}
+
+.landing .status {padding-bottom:20px}
+.note {padding:30px 32px; border-radius:18px; background:var(--sand); border:1px solid color-mix(in srgb,var(--amber) 22%,transparent)}
+.note h2 {font-size:23px; letter-spacing:-.6px}
+.note p {color:var(--ink)!important; max-width:48em!important; margin-bottom:10px}
+.note p:last-child {margin-bottom:0}
+
+.landing .closing {text-align:center; padding-bottom:90px}
+.closing h2 {margin:0 auto 24px}
+.closing .buttons {justify-content:center}
+
+.foot {
+  border-top:1px solid var(--line); margin:0; padding:34px max(24px,calc((100% - 1080px)/2 + 24px)) 46px;
+  display:flex; flex-wrap:wrap; justify-content:space-between; gap:24px 48px; font-size:14px; color:var(--muted);
+}
+.foot p {margin:10px 0 0; max-width:30em}
+.foot nav {display:flex; flex-wrap:wrap; gap:8px 22px; align-items:start}
+.foot nav a {color:var(--muted); text-decoration:none}
+.foot nav a:hover {color:var(--ink)}
+.foot .brand {font-size:17px}
+
+@media (max-width:860px) {
+  .landing section {padding:52px 20px}
+  .landing .hero {padding-top:52px}
+  .split {grid-template-columns:minmax(0,1fr); gap:30px}
+  .how {grid-template-columns:minmax(0,1fr)}
+  .flow {grid-template-columns:minmax(0,1fr)}
+  .flow i {width:2px; height:26px; justify-self:center; margin:6px 0}
+  .flow i::before, .flow i::after {left:-4px; right:auto}
+  .flow i::after {top:auto; bottom:-7px; border-left-color:transparent; border-top-color:var(--edge)}
+  .flow i::before {top:-7px; border-right-color:transparent; border-bottom-color:var(--edge)}
+  .landing .links a[href^="#"] {display:none}
+}
+@media (max-width:520px) {
+  .compare {grid-template-columns:minmax(0,1fr)}
+  .install {padding-left:14px}
+  .install code {font-size:12.5px}
+}

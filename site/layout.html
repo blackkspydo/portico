@@ -4,17 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>{{if eq .Page.Slug "index"}}Portico: private addresses for the services on your own machines{{else}}{{.Page.Title}} · Portico{{end}}</title>
+<title>{{if eq .Page.Slug "index"}}Portico documentation{{else}}{{.Page.Title}} · Portico docs{{end}}</title>
 {{with .Page.Description}}<meta name="description" content="{{.}}">{{end}}
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
 </head>
 <body{{if .Page.Wide}} class="wide"{{end}}>
 <a class="skip" href="#content">Skip to the page</a>
 <header class="top">
-  <a class="brand" href="index.html"><svg width="24" height="26" viewBox="0 0 30 32" fill="currentColor" aria-hidden="true"><path d="M1 29V16a14 14 0 1 1 28 0v13h-5V16a9 9 0 1 0-18 0v13z"/><path d="M9 29V16a6 6 0 1 1 12 0v13h-5V16a1 1 0 1 0-2 0v13z"/></svg><span>Portico</span><small>docs</small></a>
+  <a class="brand" href="../index.html"><svg width="24" height="26" viewBox="0 0 30 32" fill="currentColor" aria-hidden="true"><path d="M1 29V16a14 14 0 1 1 28 0v13h-5V16a9 9 0 1 0-18 0v13z"/><path d="M9 29V16a6 6 0 1 1 12 0v13h-5V16a1 1 0 1 0-2 0v13z"/></svg><span>Portico</span><small>docs</small></a>
   <nav class="links" aria-label="Project">
-    <a href="getting-started.html">Get started</a>
+    <a href="../index.html">Home</a>
     <a href="https://github.com/blackkspydo/portico">GitHub</a>
   </nav>
   <button class="menu-button" type="button" aria-controls="menu" aria-expanded="false">Menu</button>
@@ -52,6 +52,6 @@
   </nav>
   {{end}}
 </div>
-<script src="site.js" defer></script>
+<script src="../site.js" defer></script>
 </body>
 </html>

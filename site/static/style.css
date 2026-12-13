@@ -2,7 +2,7 @@
 :root {
   --bg:#fafaf9; --surface:#fff; --soft:#f6f6f4; --ink:#222321; --muted:#676863;
   --line:#e4e4df; --edge:#d8d9d3; --brand:#e45631; --accent:#ae3817; --warm:#fff1e8;
-  --green:#247451; --mint:#e8f6ee; --amber:#8c4b07; --sand:#fff2d9; --focus:#286bc8;
+  --green:#247451; --mint:#e8f6ee; --amber:#8c4b07; --sand:#fff2d9; --red:#b32d31; --rose:#fff0ee; --focus:#286bc8;
   --code:#f3f3f0;
   font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
   color:var(--ink); background:var(--bg); font-synthesis:none;
@@ -12,7 +12,7 @@
   :root {
     --bg:#141514; --surface:#1c1e1d; --soft:#232523; --ink:#f1f2ee; --muted:#aeafa9;
     --line:#323532; --edge:#444843; --brand:#ff754d; --accent:#ff926f; --warm:#3c2820;
-    --green:#75d9aa; --mint:#1c352b; --amber:#ffcb7b; --sand:#392e1c; --focus:#8cbfff;
+    --green:#75d9aa; --mint:#1c352b; --amber:#ffcb7b; --sand:#392e1c; --red:#ff9288; --rose:#412725; --focus:#8cbfff;
     --code:#232523;
   }
 }
@@ -41,6 +41,7 @@ a {color:inherit; text-underline-offset:3px}
 }
 .links a:hover, .menu-button:hover {background:var(--soft); color:var(--ink)}
 .menu-button {display:none; border:1px solid var(--edge); color:var(--ink)}
+.landing .top {padding:0 max(22px,calc((100% - 1080px)/2 + 24px))}
 
 /* Three columns: menu, page, contents */
 .frame {
@@ -115,28 +116,12 @@ th {font-size:12.5px; font-weight:650; letter-spacing:.03em; color:var(--muted);
 tr:last-child td {border-bottom:0}
 td code {white-space:nowrap}
 
-/* Home page */
-.hero {padding:26px 0 8px}
-.hero h1 {font-size:clamp(34px,5.4vw,52px); letter-spacing:-2px; max-width:15em; margin-bottom:16px}
-.hero p {font-size:19px; color:var(--muted); max-width:35em; line-height:1.5}
-.buttons {display:flex; flex-wrap:wrap; gap:10px; margin:24px 0 8px}
-article a.button {
-  display:inline-flex; align-items:center; min-height:44px; padding:9px 18px; border-radius:10px;
-  font-weight:600; font-size:15.5px; text-decoration:none; color:var(--ink);
-  border:1px solid var(--edge); background:var(--surface);
-}
-article a.button:hover {border-color:var(--muted)}
-article a.button.primary {background:var(--ink); color:var(--surface); border-color:transparent}
-article a.button.primary:hover {background:var(--accent)}
-.shot {
-  margin:30px 0 8px; border:1px solid var(--edge); border-radius:14px; overflow:hidden;
-  box-shadow:0 18px 50px -24px #18181455; background:var(--surface);
-}
-.shot img {display:block; width:100%}
-.caption {font-size:14px; color:var(--muted); text-align:center; margin-bottom:8px}
+/* Cards and numbered steps, used by the docs and the landing page */
 .cards {display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; margin:18px 0 24px; padding:0; list-style:none}
 .cards li {margin:0; padding:18px 20px; border:1px solid var(--line); border-radius:13px; background:var(--surface)}
 .cards h3 {margin:0 0 6px; font-size:16.5px}
+.cards h3 a {text-decoration:none}
+.cards h3 a::after {content:" →"}
 .cards p {margin:0; color:var(--muted); font-size:15px; line-height:1.55}
 .steps {counter-reset:step; list-style:none; padding:0}
 .steps > li {position:relative; padding:0 0 6px 46px; margin:0 0 14px}
@@ -164,7 +149,6 @@ footer {max-width:740px; margin-top:56px; padding-top:22px; border-top:1px solid
 @media (max-width:780px) {
   .frame, .wide .frame {display:block; padding:0 18px}
   .menu-button {display:block}
-  .links a:first-child {display:none}
   .menu {display:none; position:static; max-height:none; padding:18px 0 4px; border-bottom:1px solid var(--line)}
   .menu.open {display:block}
   main {padding-top:26px}

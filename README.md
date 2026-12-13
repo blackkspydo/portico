@@ -7,7 +7,7 @@ Cloudflare Tunnel, running entirely in your own Cloudflare account.
 > certificates work and are tested against a real Cloudflare account. The VPN route and sharing with
 > named people are not built. See [docs/PLAN.md](docs/PLAN.md).
 
-**Documentation: <https://portico.blackkspydo.com>**
+**Website: <https://portico.blackkspydo.com>** · **Documentation: <https://portico.blackkspydo.com/docs/>**
 
 ## What it does
 
@@ -139,7 +139,8 @@ make test
 make worker   # Rebuild the Worker bundle after changing files under worker/. Needs Node.js and pnpm.
 ```
 
-The documentation site is built from the Markdown files in `site/content` by a small Go program:
+The website is built by a small Go program: the landing page is `site/landing.html`, and the
+documentation is the Markdown files in `site/content`.
 
 ```sh
 make docs     # Writes the site to site/_site. Open site/_site/index.html to read it.

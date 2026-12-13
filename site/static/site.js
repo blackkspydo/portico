@@ -45,3 +45,19 @@ if (links.length && 'IntersectionObserver' in window) {
     if (h) observer.observe(h)
   }
 }
+
+// Buttons that copy the text of another element, named by its id in data-copy.
+for (const button of document.querySelectorAll('[data-copy]')) {
+  const source = document.getElementById(button.dataset.copy)
+  if (!source || !navigator.clipboard) { button.hidden = true; continue }
+  button.addEventListener('click', async () => {
+    const label = button.textContent
+    try {
+      await navigator.clipboard.writeText(source.innerText.trim())
+      button.textContent = 'Copied'
+    } catch {
+      button.textContent = 'Could not copy'
+    }
+    setTimeout(() => { button.textContent = label }, 1600)
+  })
+}

@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Portico: private addresses for the services on your own machines</title>
+<meta name="description" content="One dashboard for reaching the web apps on your Raspberry Pi, home server or PC from anywhere. Built on Cloudflare Tunnel, running entirely in your own Cloudflare account. Open source.">
+<meta property="og:title" content="Portico: private addresses for the services on your own machines">
+<meta property="og:description" content="One dashboard for Cloudflare Tunnel. Add machines with a code, give apps private addresses, add your phone by QR code. Runs entirely in your own Cloudflare account.">
+<meta property="og:image" content="https://portico.blackkspydo.com/img/dashboard.png">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="landing.css">
+</head>
+<body class="landing">
+<a class="skip" href="#main">Skip to the page</a>
+<header class="top">
+  <a class="brand" href="index.html"><svg width="24" height="26" viewBox="0 0 30 32" fill="currentColor" aria-hidden="true"><path d="M1 29V16a14 14 0 1 1 28 0v13h-5V16a9 9 0 1 0-18 0v13z"/><path d="M9 29V16a6 6 0 1 1 12 0v13h-5V16a1 1 0 1 0-2 0v13z"/></svg><span>Portico</span></a>
+  <nav class="links" aria-label="Site">
+    <a href="#how">How it works</a>
+    <a href="docs/index.html">Docs</a>
+    <a href="https://github.com/blackkspydo/portico">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <p class="eyebrow">Open source · Runs in your own Cloudflare account</p>
+  <h1>Your home services, on private addresses, from anywhere</h1>
+  <p class="lede">Portico is one dashboard for Cloudflare Tunnel. Add your machines with a code, give each app an address only your devices can open, and add your phone by scanning a QR code.</p>
+  <div class="install">
+    <code id="install-command">curl -fsSL https://portico.blackkspydo.com/install.sh | sh</code>
+    <button type="button" data-copy="install-command">Copy</button>
+  </div>
+  <p class="under">No release yet, so for now <a href="docs/getting-started.html#1-install-the-command">build it from source</a>. Linux, macOS and Windows.</p>
+  <div class="buttons">
+    <a class="button primary" href="docs/getting-started.html">Get started</a>
+    <a class="button" href="docs/index.html">Read the docs</a>
+  </div>
+</section>
+
+<section class="showcase">
+  <div class="shot"><picture><source srcset="img/dashboard-dark.png" media="(prefers-color-scheme:dark)"><img src="img/dashboard.png" width="2560" height="1600" alt="The Portico dashboard: a list of services with their addresses, the machine each runs on, whether it is private or public, and its status. Below, apps found on the machines with a Make available button."></picture></div>
+  <p class="caption">The dashboard, shown with sample data.</p>
+</section>
+
+<section class="band" id="why">
+  <div class="split">
+    <div>
+      <h2>Cloudflare Tunnel is excellent. Setting it up is not.</h2>
+      <p>A tunnel reaches a machine at home without opening a port on your router. But the work is spread over a command line, a configuration file and three corners of Cloudflare's dashboard, and nothing ties your machines and services together.</p>
+      <p>Portico does that work for you and shows the result in one place.</p>
+    </div>
+    <div class="compare">
+      <div>
+        <h3>By hand</h3>
+        <ul class="minus">
+          <li>Install and log in <code>cloudflared</code> on every machine</li>
+          <li>Write and maintain a <code>config.yml</code> for each</li>
+          <li>Create a DNS record for every service</li>
+          <li>Set up certificates and firewall rules to keep it private</li>
+          <li>Repeat for each new phone or laptop</li>
+        </ul>
+      </div>
+      <div>
+        <h3>With Portico</h3>
+        <ul class="plus">
+          <li>One command per machine, and a code to type</li>
+          <li>Apps are found for you</li>
+          <li>One click gives an app its address</li>
+          <li>Private unless you say otherwise</li>
+          <li>A QR code adds a new device</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <h2>Three steps</h2>
+  <ol class="how">
+    <li>
+      <span class="n">1</span>
+      <h3>Set it up once</h3>
+      <p>Log in to Cloudflare in your browser and pick a domain. Portico puts a dashboard at <code>portico.&lt;your domain&gt;</code> that only you can open.</p>
+      <pre><code>portico init</code></pre>
+    </li>
+    <li>
+      <span class="n">2</span>
+      <h3>Add your machines</h3>
+      <p>On each Raspberry Pi, server or PC, run one command and type the code the dashboard shows. Then approve it.</p>
+      <pre><code>portico join https://portico.example.com</code></pre>
+    </li>
+    <li>
+      <span class="n">3</span>
+      <h3>Switch services on</h3>
+      <p>The dashboard lists the web apps it found. Choose "Make available", name it, and pick private or public.</p>
+      <pre><code>https://grafana.example.com</code></pre>
+    </li>
+  </ol>
+</section>
+
+<section class="band">
+  <div class="split">
+    <div>
+      <h2>Private means your devices, and nobody else</h2>
+      <p>A private address is guarded by Cloudflare before a request ever reaches your home. Each of your devices holds a certificate that Portico makes for it; a browser without one is turned away.</p>
+      <p>There is no VPN to switch on and nothing to log in to. Open the address and it works.</p>
+      <p><a href="docs/security.html">How it keeps a private service private</a></p>
+    </div>
+    <div class="gate" aria-label="Who can open a private address">
+      <div class="gate-address"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><code>grafana.example.com</code></div>
+      <ul>
+        <li><span>Your phone</span><b class="ok">200 OK</b></li>
+        <li><span>Your laptop</span><b class="ok">200 OK</b></li>
+        <li><span>A device you revoked</span><b class="no">403</b></li>
+        <li><span>Anyone else</span><b class="no">403</b></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>What you get</h2>
+  <ul class="cards">
+    <li><h3>Machines by pairing code</h3><p>Each machine gets its own tunnel, which Portico starts, watches and keeps connected, in the background and after a restart.</p></li>
+    <li><h3>Apps found for you</h3><p>Machines report the web apps they are running, Docker containers included. Nothing is reachable until you say so.</p></li>
+    <li><h3>Public links with an end</h3><p>Share an app with anyone for an hour or a day. When the time is up it turns private again by itself.</p></li>
+    <li><h3>Phones by QR code</h3><p>Scan, compare two short codes, approve. The device's key is made on the device and never leaves it.</p></li>
+    <li><h3>One file, nothing else</h3><p><code>portico</code> is a single program for Linux, macOS and Windows. No Node.js, no Docker, no configuration files.</p></li>
+    <li><h3>A command line that explains itself</h3><p><code>portico doctor</code> checks a computer and says how to fix each problem it finds.</p></li>
+  </ul>
+</section>
+
+<section class="band">
+  <div>
+  <h2>Nothing in the middle</h2>
+  <p class="wide-lede">You bring a Cloudflare account and a domain. Everything Portico creates lives in that account, and its free plan is enough. The Portico project runs no servers, holds no accounts and sees none of your traffic.</p>
+  <div class="flow">
+    <div><small>Where you are</small><strong>Your devices</strong><span>Browser with a certificate</span></div>
+    <i aria-hidden="true"></i>
+    <div class="mid"><small>Your Cloudflare account</small><strong>Dashboard, rules, tunnels</strong><span>Created by <code>portico init</code>, removed by <code>portico uninstall</code></span></div>
+    <i aria-hidden="true"></i>
+    <div><small>At home</small><strong>Your machines</strong><span>Apps on <code>localhost</code></span></div>
+  </div>
+  <p><a href="docs/how-it-works.html">See what is created and the path a request takes</a></p>
+  </div>
+</section>
+
+<section class="status">
+  <div class="note">
+    <h2>Early, and honest about it</h2>
+    <p>Portico has not had a release. Machines, services, private and public addresses and device certificates work, and were tested end to end against a real Cloudflare account. Certificate installs on real phones and the Windows build have not been checked yet, and a VPN route for native apps is not built.</p>
+    <p><a href="docs/status.html">What works, what is unchecked, what is missing</a></p>
+  </div>
+</section>
+
+<section class="closing">
+  <h2>Reach your own machines the easy way</h2>
+  <div class="buttons">
+    <a class="button primary" href="docs/getting-started.html">Get started</a>
+    <a class="button" href="https://github.com/blackkspydo/portico">View the source</a>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div>
+    <a class="brand" href="index.html"><svg width="20" height="22" viewBox="0 0 30 32" fill="currentColor" aria-hidden="true"><path d="M1 29V16a14 14 0 1 1 28 0v13h-5V16a9 9 0 1 0-18 0v13z"/><path d="M9 29V16a6 6 0 1 1 12 0v13h-5V16a1 1 0 1 0-2 0v13z"/></svg><span>Portico</span></a>
+    <p>Open source under the MIT licence. Not made by, or affiliated with, Cloudflare.</p>
+  </div>
+  <nav aria-label="Footer">
+    <a href="docs/index.html">Documentation</a>
+    <a href="docs/getting-started.html">Get started</a>
+    <a href="docs/security.html">Security</a>
+    <a href="docs/status.html">Status</a>
+    <a href="https://github.com/blackkspydo/portico">GitHub</a>
+  </nav>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>

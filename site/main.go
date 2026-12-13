@@ -1,5 +1,6 @@
-// Command site builds Portico's documentation site: the Markdown pages in content/, and
-// docs/API.md, become plain HTML files in one folder that any static host can serve.
+// Command site builds Portico's website: landing.html becomes the front page, and the
+// Markdown pages in content/, with docs/API.md, become the documentation under docs/.
+// The result is plain files in one folder that any static host can serve.
 //
 //	go run . -out _site
 //
@@ -14,6 +15,7 @@ import (
 	"html/template"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -54,6 +56,10 @@ var extra = []struct {
 }
 
 const installScript = "../scripts/install.sh"
+
+// docsDir is the folder of the site that holds the documentation. The layout reaches the
+// style sheet and the landing page with "../", so it assumes this is one level deep.
+const docsDir = "docs"
 
 var markdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
@@ -106,7 +112,11 @@ func build(out string) error {
 		}
 		return a.Order < b.Order
 	})
-	if err := checkLinks(pages); err != nil {
+	landing, err := os.ReadFile("landing.html")
+	if err != nil {
+		return err
+	}
+	if err := checkLinks(pages, string(landing)); err != nil {
 		return err
 	}
 
@@ -117,7 +127,11 @@ func build(out string) error {
 	if err := os.RemoveAll(out); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(out, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(out, docsDir), 0o755); err != nil {
+		return err
+	}
+	// The landing page is a finished HTML file. Everything else is a page of the docs.
+	if err := os.WriteFile(filepath.Join(out, "index.html"), landing, 0o644); err != nil {
 		return err
 	}
 	type group struct {
@@ -146,7 +160,7 @@ func build(out string) error {
 		if err := layout.Execute(&buf, data); err != nil {
 			return fmt.Errorf("%s: %w", p.Slug, err)
 		}
-		if err := os.WriteFile(filepath.Join(out, p.Slug+".html"), buf.Bytes(), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(out, docsDir, p.Slug+".html"), buf.Bytes(), 0o644); err != nil {
 			return err
 		}
 	}
@@ -163,7 +177,7 @@ func build(out string) error {
 	if err := os.WriteFile(filepath.Join(out, "install.sh"), installer, 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("Wrote %d pages to %s\n", len(pages), out)
+	fmt.Printf("Wrote the landing page and %d pages of docs to %s\n", len(pages), out)
 	return nil
 }
 
@@ -235,30 +249,48 @@ var (
 
 // checkLinks fails the build when a page links to a page, heading or file that is not
 // there, so a renamed page cannot leave a dead link behind.
-func checkLinks(pages []*page) error {
-	ids := map[string]map[string]bool{}
+func checkLinks(pages []*page, landing string) error {
+	type doc struct{ file, body string }
+	docs := []doc{{"index.html", landing}}
 	for _, p := range pages {
-		ids[p.Slug+".html"] = map[string]bool{}
-		for _, m := range anyID.FindAllStringSubmatch(string(p.Body), -1) {
-			ids[p.Slug+".html"][m[1]] = true
+		docs = append(docs, doc{path.Join(docsDir, p.Slug+".html"), string(p.Body)})
+	}
+	// Every file the site will have, and for each page the headings it has.
+	ids := map[string]map[string]bool{"install.sh": nil}
+	for _, d := range docs {
+		ids[d.file] = map[string]bool{}
+		for _, m := range anyID.FindAllStringSubmatch(d.body, -1) {
+			ids[d.file][m[1]] = true
 		}
 	}
+	err := filepath.WalkDir("static", func(file string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel("static", file)
+			ids[filepath.ToSlash(rel)] = nil
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
 	var broken []string
-	for _, p := range pages {
-		for _, m := range localLink.FindAllStringSubmatch(string(p.Body), -1) {
+	for _, d := range docs {
+		for _, m := range localLink.FindAllStringSubmatch(d.body, -1) {
 			target, anchor := m[1], strings.TrimPrefix(m[2], "#")
-			if target == "" {
-				target = p.Slug + ".html"
-			}
-			known, isPage := ids[target]
 			switch {
-			case isPage && (anchor == "" || known[anchor]):
-			case isPage:
-				broken = append(broken, fmt.Sprintf("%s links to %s#%s, and that heading does not exist", p.Slug, target, anchor))
+			case target == "":
+				target = d.file
+			case strings.HasSuffix(target, "/"):
+				target = path.Join(path.Dir(d.file), target, "index.html")
 			default:
-				if _, err := os.Stat(filepath.Join("static", target)); err != nil {
-					broken = append(broken, fmt.Sprintf("%s links to %s, which does not exist", p.Slug, target))
-				}
+				target = path.Join(path.Dir(d.file), target)
+			}
+			known, exists := ids[target]
+			switch {
+			case !exists:
+				broken = append(broken, fmt.Sprintf("%s links to %s, which does not exist", d.file, target))
+			case anchor != "" && !known[anchor]:
+				broken = append(broken, fmt.Sprintf("%s links to %s#%s, and that heading does not exist", d.file, target, anchor))
 			}
 		}
 	}
