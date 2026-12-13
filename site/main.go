@@ -10,6 +10,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"flag"
 	"fmt"
 	"html/template"
@@ -130,8 +131,12 @@ func build(out string) error {
 	if err := os.MkdirAll(filepath.Join(out, docsDir), 0o755); err != nil {
 		return err
 	}
+	stamp, err := stamper()
+	if err != nil {
+		return err
+	}
 	// The landing page is a finished HTML file. Everything else is a page of the docs.
-	if err := os.WriteFile(filepath.Join(out, "index.html"), landing, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(out, "index.html"), stamp(landing), 0o644); err != nil {
 		return err
 	}
 	type group struct {
@@ -160,7 +165,7 @@ func build(out string) error {
 		if err := layout.Execute(&buf, data); err != nil {
 			return fmt.Errorf("%s: %w", p.Slug, err)
 		}
-		if err := os.WriteFile(filepath.Join(out, docsDir, p.Slug+".html"), buf.Bytes(), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(out, docsDir, p.Slug+".html"), stamp(buf.Bytes()), 0o644); err != nil {
 			return err
 		}
 	}
@@ -298,6 +303,37 @@ func checkLinks(pages []*page, landing string) error {
 		return fmt.Errorf("broken links:\n  %s", strings.Join(broken, "\n  "))
 	}
 	return nil
+}
+
+var assetLink = regexp.MustCompile(`((?:href|src)="(?:\.\./)?)([a-z]+\.(?:css|js))"`)
+
+// stamper returns a function that adds a short hash of each style sheet and script to the
+// links that load it: style.css becomes style.css?v=1a2b3c4d. Browsers keep those files
+// for hours, and without this a page could be shown with the previous version of its
+// styles after the site changes.
+func stamper() (func([]byte) []byte, error) {
+	hashes := map[string]string{}
+	files, err := filepath.Glob("static/*.*")
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		hashes[filepath.Base(file)] = fmt.Sprintf("%x", sha256.Sum256(data))[:8]
+	}
+	return func(page []byte) []byte {
+		return assetLink.ReplaceAllFunc(page, func(link []byte) []byte {
+			m := assetLink.FindSubmatch(link)
+			hash, ok := hashes[string(m[2])]
+			if !ok {
+				return link
+			}
+			return []byte(fmt.Sprintf(`%s%s?v=%s"`, m[1], m[2], hash))
+		})
+	}, nil
 }
 
 func copyTree(from, to string) error {
