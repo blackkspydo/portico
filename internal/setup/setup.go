@@ -125,6 +125,8 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 		// that domain. Under another domain they could never be found and removed.
 		return nil, fmt.Errorf("the data kept from the last install belongs to %s; set Portico up under that domain again, or run `portico uninstall --purge-data` to start fresh", state.ZoneName)
 	}
+	// Until this run finishes, which dashboard is published is not known.
+	state.DashboardHash, state.DashboardVersion = "", ""
 	save := func() error { return SaveState(opts.StatePath, state) }
 	// record saves a just-created resource. If that fails the resource exists with no
 	// record of it, so the error has to name it for the user to remove by hand.
@@ -298,6 +300,13 @@ func (in *Installer) Init(ctx context.Context, opts Options) (*State, error) {
 		if err := record("the address "+opts.Hostname, domain.ID); err != nil {
 			return nil, err
 		}
+	}
+
+	// Everything is published. Remembered so that running setup again can tell there
+	// is nothing to do.
+	state.DashboardHash, state.DashboardVersion = bundle.Hash(), opts.Version
+	if err := save(); err != nil {
+		return nil, fmt.Errorf("could not update %s: %w", opts.StatePath, err)
 	}
 
 	in.say("Waiting for the login page to appear…")

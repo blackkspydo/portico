@@ -75,7 +75,7 @@ Log in with your email. You should see this computer under Machines, and under S
 
 ## 5. Add the device you are holding
 
-A private address only opens on devices you have added, so add one first. Under Devices choose **Add this device**, give it a name, and install the certificate file it downloads, using the password shown. The dashboard lists the steps for your kind of device; they are also in [Devices](devices.html#installing-the-certificate).
+A private address only opens on devices you have added, so add one first. Under Devices choose **Add this device**, give it a name, and install the certificate file it downloads. Where the install asks for the file's password, paste it: downloading copies it. The dashboard lists the steps for your kind of device; they are also in [Devices](devices.html#installing-the-certificate).
 
 ## 6. Make an app available
 

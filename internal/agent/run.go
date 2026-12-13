@@ -52,6 +52,12 @@ var (
 	minSyncEvery = 5 * time.Second
 	// The first check-in after cloudflared starts, to report what is now served.
 	firstSyncAfter = 3 * time.Second
+	// How often the machine looks at which ports are listening. When that changes what
+	// it has found, it tells the dashboard at once instead of at the next check-in.
+	watchEvery = 5 * time.Second
+	// The least time between two of those early check-ins, so an app that keeps
+	// restarting does not turn into a stream of requests.
+	minEarlySync = 10 * time.Second
 )
 
 // Run connects this machine and keeps it connected until ctx ends or the dashboard no
@@ -146,8 +152,9 @@ func Run(ctx context.Context, o RunOptions) error {
 			}
 			expired = true
 		}
-		if !o.NoDiscovery && time.Since(foundAt) >= rediscoverEvery {
-			found, foundAt = discoverer.Find(ctx), time.Now()
+		if !o.NoDiscovery && time.Since(foundAt) >= time.Second {
+			found, _ = discoverer.Scan(ctx)
+			foundAt = time.Now()
 		}
 		report := SyncReport{AgentVersion: o.Version, Found: found, Serving: append([]Serving{}, refused...)}
 		for _, s := range applied {
@@ -221,6 +228,7 @@ func Run(ctx context.Context, o RunOptions) error {
 	var (
 		reloadedAt time.Time
 		flapping   bool
+		earlyAt    time.Time
 	)
 	supervisor := Supervisor{
 		Start: func(parent context.Context) error {
@@ -240,11 +248,34 @@ func Run(ctx context.Context, o RunOptions) error {
 			go func() {
 				timer := time.NewTimer(first)
 				defer timer.Stop()
+				// A nil channel is never ready, so a machine told not to look does not.
+				var watch <-chan time.Time
+				if !o.NoDiscovery {
+					ticker := time.NewTicker(watchEvery)
+					defer ticker.Stop()
+					watch = ticker.C
+				}
 				for {
 					select {
 					case <-ctx.Done():
 						done <- outcome{}
 						return
+					case <-watch:
+						if time.Since(earlyAt) < minEarlySync {
+							continue
+						}
+						var differs bool
+						if found, differs = discoverer.Scan(ctx); !differs {
+							continue
+						}
+						foundAt, earlyAt = time.Now(), time.Now()
+						if !timer.Stop() {
+							select {
+							case <-timer.C:
+							default:
+							}
+						}
+						timer.Reset(0)
 					case <-timer.C:
 						changed, err := sync(ctx)
 						if Final(err) {

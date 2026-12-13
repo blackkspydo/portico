@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/blackkspydo/portico/internal/agent"
+	"github.com/blackkspydo/portico/internal/bundle"
 	"github.com/blackkspydo/portico/internal/cf"
 )
 
@@ -454,6 +455,11 @@ func TestInitPutsTheLoginGateUpBeforeTheAddress(t *testing.T) {
 	want := "create database, create policy, create app, create policy, create app, create app, create ruleset, upload worker, disable workers.dev, set timer, create token, set secret, attach domain"
 	if h.changes() != want {
 		t.Fatalf("order of changes:\n got %s\nwant %s", h.changes(), want)
+	}
+	// Which dashboard was published is remembered, so setup can later tell that there
+	// is nothing to update.
+	if saved, _ := LoadState(h.opts.StatePath); saved == nil || saved.DashboardHash != bundle.Hash() || saved.DashboardVersion != h.opts.Version {
+		t.Fatalf("the published dashboard was not recorded: %+v", saved)
 	}
 
 	worker := h.fake.workers["portico"]

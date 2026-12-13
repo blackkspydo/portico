@@ -18,7 +18,9 @@ Options are written with two dashes and may come before or after other words: `p
 
 ### portico init
 
-Sets up Portico in your Cloudflare account, or updates it. It logs in to Cloudflare in your browser, lets you pick a domain, shows what it will create, and asks before changing anything. Run it again at any time to update the dashboard.
+Sets up Portico in your Cloudflare account, or updates it. It logs in to Cloudflare in your browser, lets you pick a domain, shows what it will create, and asks before changing anything.
+
+Run it again after updating `portico` to update the dashboard. It names the version the dashboard is from and the one it will become before it logs in. When the dashboard is already up to date it says so and stops, without logging in.
 
 | Option | What it does |
 |---|---|
@@ -26,6 +28,7 @@ Sets up Portico in your Cloudflare account, or updates it. It logs in to Cloudfl
 | `--hostname <address>` | The dashboard's address. Default: `portico.<domain>` |
 | `--email <email>` | The only email allowed to open the dashboard. Default: your Cloudflare login |
 | `--yes` | Do not ask before making changes, and do not offer anything afterwards |
+| `--force` | Publish the dashboard again even when it is already up to date, for example to repair it |
 | `--no-machine` | Do not add this computer to the list of machines |
 | `--machine-name <name>` | The name for this computer in the list of machines. Default: its hostname |
 

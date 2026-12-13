@@ -82,7 +82,7 @@ func init() {
 			name: "init", group: groupStart,
 			summary: "Set up Portico in your Cloudflare account, or update it",
 			detail: "Logs in to Cloudflare in your browser, lets you pick a domain, and puts a private dashboard at portico.<your domain>. " +
-				"It shows what it will create and asks before changing anything. Run it again at any time to update the dashboard.\n\n" +
+				"It shows what it will create and asks before changing anything. Run it again after updating portico to update the dashboard; when the dashboard is already up to date it says so, without logging in.\n\n" +
 				"On a computer without a browser, set PORTICO_CF_API_TOKEN to a Cloudflare API token and pass --email.",
 			example: "portico init", exampleNote: "Asks which domain to use, then sets everything up.",
 			run: (*app).cmdInit,

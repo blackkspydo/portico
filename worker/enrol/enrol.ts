@@ -117,8 +117,13 @@ function uuid(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`.toUpperCase();
 }
 
-/** An iPhone installs a certificate from a "configuration profile": this wraps the file in one. */
-function appleProfile(p12: Uint8Array, name: string): string {
+/**
+ * An iPhone installs a certificate from a "configuration profile": this wraps the file in one.
+ * The file's password goes in the profile too, so Settings does not ask the person to type one
+ * they would have to go back to the browser to read. It was only ever shown on the same page as
+ * the download, so the profile is no less private than the two were together.
+ */
+function appleProfile(p12: Uint8Array, name: string, password: string): string {
   const data = (btoa(toBinary(p12)).match(/.{1,64}/g) ?? []).join("\n\t\t\t\t");
   const label = escapeXml(`Portico (${plainName(name)})`);
   const profileId = uuid();
@@ -129,6 +134,8 @@ function appleProfile(p12: Uint8Array, name: string): string {
 	<key>PayloadContent</key>
 	<array>
 		<dict>
+			<key>Password</key>
+			<string>${escapeXml(password)}</string>
 			<key>PayloadCertificateFileName</key>
 			<string>${escapeXml(fileStem(name))}.p12</string>
 			<key>PayloadContent</key>
@@ -177,7 +184,7 @@ function steps(target: Platform | "shared", filename: string): string[] {
     case "shared":
       return [
         `Download ${filename} and copy it to each device, for example with AirDrop, a USB stick or your own cloud storage.`,
-        "On each device, open the file and enter the password shown here. iPhone and iPad: save it to Files, tap it, then install it under Settings → “Profile Downloaded”.",
+        "On each device, open the file and enter the password shown above. iPhone and iPad: save it to Files, tap it, then install it under Settings → “Profile Downloaded”.",
         "Open your private services and pick the Portico certificate when asked.",
         "Anyone who gets this file and its password can open your private services. Revoking it here shuts out every device that uses it.",
       ];
@@ -190,27 +197,27 @@ function steps(target: Platform | "shared", filename: string): string[] {
       return [
         "Tap Download, then Allow when asked about a configuration profile.",
         "Open the Settings app. Tap “Profile Downloaded” near the top.",
-        "Tap Install, enter your passcode, then enter the password shown here.",
+        "Tap Install and enter your device passcode. There is no other password to type.",
         "Open your private services in Safari. Tap Continue when it asks which certificate to use.",
       ];
     case "android":
       return [
         `Tap Download, then open ${filename} from the notification or your Downloads.`,
-        "Enter the password shown here.",
+        "Paste the password when asked. It was copied when you tapped Download, and is shown above.",
         "If asked what it is for, choose “VPN and app user certificate”, and keep the suggested name.",
         "Open your private services in Chrome. Tap Select when it asks which certificate to use.",
       ];
     case "mac":
       return [
         `Download the file, then open ${filename}. Keychain Access opens.`,
-        "Choose the “login” keychain if asked, and enter the password shown here.",
+        "Choose the “login” keychain if asked, then paste the password. It was copied when you clicked Download, and is shown above.",
         "Open your private services in Safari or Chrome. Pick the Portico certificate when asked, and allow access to the key.",
         "Firefox keeps its own list: Settings → Privacy & Security → View Certificates → Your Certificates → Import.",
       ];
     case "windows":
       return [
         `Download the file, then open ${filename}. The Certificate Import Wizard opens.`,
-        "Keep “Current User”, click Next twice, and enter the password shown here.",
+        "Keep “Current User”, click Next twice, then paste the password. It was copied when you clicked Download, and is shown above.",
         "Keep “Automatically select the certificate store” and finish.",
         "Open your private services in Edge or Chrome and pick the Portico certificate when asked. Firefox: Settings → Privacy & Security → View Certificates → Your Certificates → Import.",
       ];
@@ -219,7 +226,7 @@ function steps(target: Platform | "shared", filename: string): string[] {
         `Download ${filename}.`,
         "Chrome: Settings → Privacy and security → Security → Manage certificates → Your certificates → Import.",
         "Firefox: Settings → Privacy & Security → View Certificates → Your Certificates → Import.",
-        "Enter the password shown here, then open your private services and pick the Portico certificate when asked.",
+        "Paste the password when asked (it was copied when you clicked Download, and is shown above), then open your private services and pick the Portico certificate when asked.",
       ];
   }
 }
@@ -271,9 +278,10 @@ export async function begin(name: string, options: { shared?: boolean } = {}): P
       if (target === "ios") {
         const filename = `${stem}.mobileconfig`;
         return {
-          blob: new Blob([appleProfile(p12, name)], { type: "application/x-apple-aspen-config" }),
+          blob: new Blob([appleProfile(p12, name, password)], { type: "application/x-apple-aspen-config" }),
           filename,
-          password,
+          // Nothing for the person to type: the profile carries it.
+          password: "",
           steps: steps(target, filename),
         };
       }

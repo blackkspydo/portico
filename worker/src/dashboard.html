@@ -634,9 +634,33 @@ function badge(access) {
   const pub=access==='public'
   return div('pill '+(pub?'public':''),icon(pub?'globe':'lock',14),pub?'Public':'Private')
 }
+// Whether this browser is known to hold a certificate. A computer can be on the list of
+// machines without one: serving apps and opening private addresses are separate things.
+const hereKey=()=>'portico.device.'+location.hostname
+function certificateHere() {
+  try {return localStorage.getItem(hereKey())==='1'} catch {return true}
+}
+function markCertificateHere() {
+  try {localStorage.setItem(hereKey(),'1')} catch {}
+}
+// A private address opened from a browser with no certificate just shows a refusal. Say
+// why first, once, and offer the way through.
+function checkBeforeOpening(a,s) {
+  a.addEventListener('click',event=>{
+    if (s.access!=='private' || certificateHere()) return opened(s)
+    event.preventDefault()
+    const anyway=link(s.url,'Open anyway')
+    anyway.className='button'
+    anyway.onclick=()=>{markCertificateHere();opened(s);closeDialog()}
+    show('This browser may not have a certificate',
+      p(s.hostname+' is private: it only opens in a browser that has a Portico certificate. Being on your list of machines does not give this computer one.'),
+      p('If you already installed a certificate here, open it anyway and you won’t be asked again.'),
+      actions(anyway,button('Add this device',()=>enrol(false),'primary change')))
+  })
+}
 function address(s) {
   const a=link(s.url,s.hostname,icon('external',14))
-  a.addEventListener('click',()=>opened(s))
+  checkBeforeOpening(a,s)
   return div('address',a,copy(s.url,'address for '+s.name))
 }
 function renderServices(found) {
@@ -743,7 +767,7 @@ function renderGuide(found) {
       if (!live) return body.append(p('When a service is live, you can open it here. Check its status below.'))
       const a=link(live.url,'Open '+live.name,icon('external'))
       a.className='primary button'
-      a.onclick=()=>opened(live)
+      checkBeforeOpening(a,live)
       body.append(p('If your browser asks, choose the certificate you just installed.'),a)
     }]
   ]
@@ -970,12 +994,18 @@ function enrol(shared=false,resume) {
       const a=el('a','button primary',icon('down'),'Download certificate')
       a.href=downloadURL=URL.createObjectURL(file.blob)
       a.download=file.filename
+      // Once the file opens, the system asks for the password in a window that covers this one.
+      if (file.password && !shared) a.addEventListener('click',()=>{
+        navigator.clipboard?.writeText(file.password).then(()=>notify('Password copied. Paste it when asked.'),()=>{})
+      })
       show(shared?'Shared certificate':'Install your certificate',
         p(shared?'Save the file and password before closing this window. You can’t download the file again.':
           'Keep this window open until you’ve installed the file. Once you leave, you can’t download it again.'),
-        a,div('',strong('File password'),box(file.password,'password')),
+        ...(file.password?[div('',strong('File password'),box(file.password,'password'),
+          p(shared?'Each device asks for this when the file is opened.':'You’ll be asked for this once. Downloading copies it, ready to paste.'))]:[]),a,
         el('ol','',...file.steps.map(step=>el('li','',step))),
         button('Done',()=>{
+          if (!shared) markCertificateHere()
           closeDialog()
           refresh(true)
           if (resume) resume()

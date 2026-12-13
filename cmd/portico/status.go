@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/blackkspydo/portico/internal/agent"
+	"github.com/blackkspydo/portico/internal/bundle"
 	"github.com/blackkspydo/portico/internal/setup"
 	"github.com/blackkspydo/portico/internal/ui"
 )
@@ -76,6 +77,14 @@ func (a *app) gather(ctx context.Context, statePath, identityPath string) *repor
 		trouble("The file that records this computer's setup cannot be read: "+err.Error(), "Put "+statePath+" back as it was, or remove it if Portico was uninstalled.", "")
 	case state != nil && state.Hostname != "":
 		r.Dashboard = &dashboardInfo{URL: "https://" + state.Hostname, Domain: state.ZoneName, OwnerEmail: state.OwnerEmail}
+		if state.DashboardHash != "" && state.DashboardHash != bundle.Hash() {
+			from := "an earlier version"
+			if state.DashboardVersion != "" {
+				from = "Portico " + state.DashboardVersion
+			}
+			trouble(fmt.Sprintf("Your dashboard is from %s, and this portico is %s.", from, version),
+				"Run "+ui.Cmd("portico init")+" to update the dashboard. Your machines, services and devices are kept.", "portico init")
+		}
 	}
 
 	id, err := agent.LoadIdentity(identityPath)

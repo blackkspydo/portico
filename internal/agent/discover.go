@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -46,6 +47,8 @@ const (
 	maxFound      = 40
 	probeTimeout  = 1200 * time.Millisecond
 	maxTitleRunes = 80
+	// How long a port that is listening but not answering is asked again on every scan.
+	settleFor = 30 * time.Second
 )
 
 // Discoverer finds web services listening on this machine.
@@ -59,6 +62,13 @@ type Discoverer struct {
 	Ports func(ctx context.Context) ([]int, error)
 	// Containers maps a published port to the name of the Docker container behind it.
 	Containers func(ctx context.Context) map[int]string
+
+	// What Scan remembers between calls: the ports that answered, the ones that are
+	// listening but have not answered yet and since when, and when all were last asked.
+	answered map[int]Found
+	waiting  map[int]time.Time
+	fullAt   time.Time
+	last     []Found
 }
 
 func NewDiscoverer(skip ...int) *Discoverer {
@@ -71,9 +81,95 @@ func NewDiscoverer(skip ...int) *Discoverer {
 
 // Find asks every listening port on localhost whether it serves web pages.
 func (d *Discoverer) Find(ctx context.Context) []Found {
-	ports, err := d.Ports(ctx)
+	ports, err := d.candidates(ctx)
 	if err != nil {
 		return nil
+	}
+	answered := d.probeAll(ctx, ports)
+	found := make([]Found, 0, len(answered))
+	for _, entry := range answered {
+		found = append(found, entry)
+	}
+	return named(found)
+}
+
+// Scan is Find for calling every few seconds. Listing the listening ports is cheap, so
+// it does that every time, but it only knocks on ports it has not seen before. Ones that
+// already answered are asked again once a minute, in case their page changed. It
+// reports whether the list differs from the one it returned last.
+func (d *Discoverer) Scan(ctx context.Context) ([]Found, bool) {
+	ports, err := d.candidates(ctx)
+	if err != nil || ctx.Err() != nil {
+		return d.last, false
+	}
+	now := time.Now()
+	full := d.answered == nil || now.Sub(d.fullAt) >= rediscoverEvery
+	if d.answered == nil {
+		d.answered, d.waiting = map[int]Found{}, map[int]time.Time{}
+	}
+	present := map[int]bool{}
+	var ask []int
+	for _, port := range ports {
+		present[port] = true
+		_, has := d.answered[port]
+		since, waiting := d.waiting[port]
+		switch {
+		case full:
+			ask = append(ask, port)
+		case has:
+		case !waiting:
+			d.waiting[port] = now
+			ask = append(ask, port)
+		case now.Sub(since) < settleFor:
+			// An app often listens a moment before it can answer. Keep trying for a while.
+			ask = append(ask, port)
+		}
+	}
+	for port := range d.answered {
+		if !present[port] {
+			delete(d.answered, port)
+		}
+	}
+	for port := range d.waiting {
+		if !present[port] {
+			delete(d.waiting, port)
+		}
+	}
+	if len(ask) > 0 {
+		answers := d.probeAll(ctx, ask)
+		if ctx.Err() != nil {
+			return d.last, false
+		}
+		for _, port := range ask {
+			if entry, ok := answers[port]; ok {
+				d.answered[port] = entry
+				delete(d.waiting, port)
+				continue
+			}
+			delete(d.answered, port)
+			if _, waiting := d.waiting[port]; !waiting {
+				d.waiting[port] = now
+			}
+		}
+	}
+	if full {
+		d.fullAt = now
+	}
+	found := make([]Found, 0, len(d.answered))
+	for _, entry := range d.answered {
+		found = append(found, entry)
+	}
+	found = named(found)
+	changed := !reflect.DeepEqual(found, d.last)
+	d.last = found
+	return found, changed
+}
+
+// candidates lists the listening ports worth asking, lowest first.
+func (d *Discoverer) candidates(ctx context.Context) ([]int, error) {
+	ports, err := d.Ports(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var candidates []int
 	seen := map[int]bool{}
@@ -88,18 +184,22 @@ func (d *Discoverer) Find(ctx context.Context) []Found {
 	if len(candidates) > maxProbed {
 		candidates = candidates[:maxProbed]
 	}
+	return candidates, nil
+}
+
+// probeAll asks each port whether it serves web pages, and returns the ones that do.
+func (d *Discoverer) probeAll(ctx context.Context, ports []int) map[int]Found {
 	containers := map[int]string{}
-	if d.Containers != nil {
+	if d.Containers != nil && len(ports) > 0 {
 		containers = d.Containers(ctx)
 	}
-
 	var (
 		mu    sync.Mutex
-		found []Found
+		found = map[int]Found{}
 		wg    sync.WaitGroup
 		slots = make(chan struct{}, 8)
 	)
-	for _, port := range candidates {
+	for _, port := range ports {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -124,11 +224,16 @@ func (d *Discoverer) Find(ctx context.Context) []Found {
 				entry.Name = fmt.Sprintf("port-%d", port)
 			}
 			mu.Lock()
-			found = append(found, entry)
+			found[port] = entry
 			mu.Unlock()
 		}()
 	}
 	wg.Wait()
+	return found
+}
+
+// named puts what was found in order and makes sure no two share a name.
+func named(found []Found) []Found {
 	sort.Slice(found, func(i, j int) bool { return found[i].Port < found[j].Port })
 	if len(found) > maxFound {
 		found = found[:maxFound]

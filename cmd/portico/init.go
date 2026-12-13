@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/blackkspydo/portico/internal/agent"
+	"github.com/blackkspydo/portico/internal/bundle"
 	"github.com/blackkspydo/portico/internal/cf"
 	"github.com/blackkspydo/portico/internal/oauth"
 	"github.com/blackkspydo/portico/internal/setup"
@@ -110,6 +112,7 @@ func (a *app) cmdInit(ctx context.Context, args []string) error {
 	hostname := fs.String("hostname", "", "the dashboard's `address` (default: portico.<domain>)")
 	email := fs.String("email", "", "the only `email` allowed to open the dashboard (default: your Cloudflare login)")
 	yes := fs.Bool("yes", false, "do not ask before making changes, and do not offer anything afterwards")
+	fs.Bool("force", false, "publish the dashboard again even when it is already up to date")
 	noMachine := fs.Bool("no-machine", false, "do not add this computer to the list of machines")
 	machineName := fs.String("machine-name", "", "the `name` for this computer in the list of machines (default: its hostname)")
 	identityPath := identityFlag(fs)
@@ -120,6 +123,30 @@ func (a *app) cmdInit(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Running init again updates an install. Anything not given on the command line keeps
+	// its current value, so a bare `portico init` can never change who may log in.
+	existing, err := setup.LoadState(statePath)
+	if err != nil {
+		return err
+	}
+	updating := existing != nil && existing.Hostname != ""
+	p := a.out
+	// Asking for something different is a reason to go on even when the dashboard is
+	// the newest.
+	asked := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "domain", "hostname", "email", "machine-name", "force":
+			asked = true
+		}
+	})
+	if updating && !asked && existing.DashboardHash == bundle.Hash() {
+		p.Success("Your dashboard at https://%s is already up to date", existing.Hostname)
+		p.Detail("Nothing was changed, so there was no need to log in to Cloudflare.")
+		p.Detail("To publish it again anyway, run %s.", ui.Cmd("portico init --force"))
+		p.Next(ui.Suggestion{Command: "portico open", Why: "Open the dashboard"})
+		return nil
+	}
 	if !*yes && !a.ask.Interactive() {
 		return &ui.Problem{
 			What: "Setup asks before it changes anything in your Cloudflare account, and there is no terminal here to ask on.",
@@ -129,13 +156,6 @@ func (a *app) cmdInit(ctx context.Context, args []string) error {
 		}
 	}
 
-	// Running init again updates an install. Anything not given on the command line keeps
-	// its current value, so a bare `portico init` can never change who may log in.
-	existing, err := setup.LoadState(statePath)
-	if err != nil {
-		return err
-	}
-	updating := existing != nil && existing.Hostname != ""
 	if existing != nil {
 		if *domain == "" {
 			*domain = existing.ZoneName
@@ -148,9 +168,17 @@ func (a *app) cmdInit(ctx context.Context, args []string) error {
 		}
 	}
 
-	p := a.out
 	if updating {
 		p.Title("Updating Portico at https://%s", existing.Hostname)
+		switch {
+		case existing.DashboardHash == bundle.Hash():
+			p.Line("The dashboard is already the one in this portico (%s). It will be published again as asked.", version)
+		case existing.DashboardVersion != "":
+			p.Line("The dashboard there is from Portico %s. This replaces it with the one from %s.", existing.DashboardVersion, version)
+		default:
+			p.Line("This replaces the dashboard there with the one from Portico %s.", version)
+		}
+		p.Line("Publishing it needs your Cloudflare login. Your machines, services and devices are kept.")
 	} else {
 		p.Title("Setting up Portico")
 		p.Line("This puts a private dashboard in your own Cloudflare account. It takes about two minutes.")

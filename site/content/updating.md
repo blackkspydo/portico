@@ -32,7 +32,9 @@ portico up --background
 portico init
 ```
 
-It says that it will update your dashboard, and that who can open it stays the same. Your machines, services and devices are kept.
+It says which version your dashboard is from and which it will become, and that who can open it stays the same. Your machines, services and devices are kept.
+
+If the dashboard is already the one in this `portico`, it says so and stops without logging in to Cloudflare. `portico status` tells you when the dashboard is older than the command. To publish it again regardless, for example after something was changed by hand in Cloudflare, run `portico init --force`.
 
 ## Stop using a machine
 

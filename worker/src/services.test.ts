@@ -669,6 +669,23 @@ test("a device gets a certificate for a key that never leaves it, and revoking i
   assert.equal(opened.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag]!.length, 1);
   assert.equal(opened.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[forge.pki.oids.pkcs8ShroudedKeyBag]!.length, 1);
   assert.throws(() => forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(bytes), "wrong"));
+  // An iPhone gets a profile that carries the password, so nobody has to type it.
+  const agent = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1" } });
+  try {
+    const profile = await pending.finish(made.body.certificate);
+    assert.match(profile.filename, /\.mobileconfig$/);
+    assert.equal(profile.password, "", "nothing is shown to type");
+    assert.ok(!profile.steps.join(" ").includes("password shown"));
+    const xml = await profile.blob.text();
+    const inside = /<key>Password<\/key>\s*<string>([a-z2-9-]{14})<\/string>/.exec(xml);
+    assert.ok(inside, "the profile holds the file's password");
+    const packed = Buffer.from(/<data>([^<]+)<\/data>/.exec(xml)![1]!.replace(/\s+/g, ""), "base64").toString("binary");
+    assert.doesNotThrow(() => forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(packed), inside[1]!));
+  } finally {
+    if (agent) Object.defineProperty(globalThis, "navigator", agent);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
   // A certificate made for another key is refused rather than packed.
   const other = await begin("other");
   await assert.rejects(other.finish(made.body.certificate));

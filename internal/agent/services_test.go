@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -453,5 +454,148 @@ func TestThePolicyNeverServesThePortsItIsToldNotTo(t *testing.T) {
 	d.Containers = nil
 	if found := d.Find(context.Background()); len(found) != 0 {
 		t.Fatalf("looked at ports outside the allowed list: %+v", found)
+	}
+}
+
+func TestScanOnlyKnocksOnNewPorts(t *testing.T) {
+	hits := map[string]int{}
+	var mu sync.Mutex
+	app := func(name string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			hits[name]++
+			mu.Unlock()
+			fmt.Fprintf(w, "<title>%s</title>", name)
+		}))
+	}
+	count := func(name string) int { mu.Lock(); defer mu.Unlock(); return hits[name] }
+	first := app("First")
+	defer first.Close()
+	ports := []int{portOf(t, first.URL)}
+	d := NewDiscoverer()
+	d.Containers = nil
+	d.Ports = func(context.Context) ([]int, error) { return ports, nil }
+	ctx := context.Background()
+
+	found, changed := d.Scan(ctx)
+	if !changed || len(found) != 1 || found[0].Name != "first" {
+		t.Fatalf("first scan: %+v, changed %v", found, changed)
+	}
+	// Nothing new: the list is the same and the app is left alone.
+	if found, changed = d.Scan(ctx); changed || len(found) != 1 || count("First") != 1 {
+		t.Fatalf("second scan: %+v, changed %v, %d requests", found, changed, count("First"))
+	}
+
+	// A new port is asked on the very next scan; the old one still is not.
+	second := app("Second")
+	ports = append(ports, portOf(t, second.URL))
+	if found, changed = d.Scan(ctx); !changed || len(found) != 2 || count("First") != 1 || count("Second") != 1 {
+		t.Fatalf("after a new app: %+v, changed %v, hits %v", found, changed, hits)
+	}
+
+	// A port that stops listening leaves the list without anything being asked.
+	second.Close()
+	ports = ports[:1]
+	if found, changed = d.Scan(ctx); !changed || len(found) != 1 || count("First") != 1 {
+		t.Fatalf("after an app stopped: %+v, changed %v", found, changed)
+	}
+
+	// Once a minute everything is asked again, in case a page changed.
+	d.fullAt = time.Now().Add(-2 * rediscoverEvery)
+	if found, changed = d.Scan(ctx); changed || len(found) != 1 || count("First") != 2 {
+		t.Fatalf("full scan: %+v, changed %v, %d requests", found, changed, count("First"))
+	}
+
+	// A failure to list the ports keeps the last list rather than emptying it.
+	d.Ports = func(context.Context) ([]int, error) { return nil, errors.New("lsof is missing") }
+	if found, changed = d.Scan(ctx); changed || len(found) != 1 {
+		t.Fatalf("after a failed listing: %+v, changed %v", found, changed)
+	}
+}
+
+func TestScanKeepsTryingAPortThatIsNotReadyYet(t *testing.T) {
+	// Listening, but answering nothing a browser would understand, as an app does while
+	// it starts.
+	ready := false
+	var mu sync.Mutex
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !ready {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			conn.Close()
+			return
+		}
+		fmt.Fprint(w, "<title>Slow starter</title>")
+	}))
+	defer slow.Close()
+	d := NewDiscoverer()
+	d.Containers = nil
+	d.Ports = func(context.Context) ([]int, error) { return []int{portOf(t, slow.URL)}, nil }
+	if found, _ := d.Scan(context.Background()); len(found) != 0 {
+		t.Fatalf("found before it was ready: %+v", found)
+	}
+	mu.Lock()
+	ready = true
+	mu.Unlock()
+	if found, changed := d.Scan(context.Background()); !changed || len(found) != 1 || found[0].Name != "slow-starter" {
+		t.Fatalf("after it was ready: %+v, changed %v", found, changed)
+	}
+}
+
+func TestRunTellsTheDashboardAboutANewAppAtOnce(t *testing.T) {
+	retryBusyAfter = time.Millisecond
+	d, client := newDashboard(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := client.Pair(ctx, "ABCDE-FGHJK"); err != nil {
+		t.Fatal(err)
+	}
+	d.approved = true
+	identity := filepath.Join(t.TempDir(), "agent", "identity.json")
+	if err := SaveIdentity(identity, client.Identity); err != nil {
+		t.Fatal(err)
+	}
+	binary, starts := fakeCloudflared(t)
+	quickSync(t)
+	oldWatch, oldEarly := watchEvery, minEarlySync
+	watchEvery, minEarlySync = 50*time.Millisecond, 0
+	t.Cleanup(func() { watchEvery, minEarlySync = oldWatch, oldEarly })
+
+	// The port is chosen now, but nothing listens on it until later.
+	reserve, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := reserve.Addr().(*net.TCPAddr).Port
+	reserve.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		// A check-in only once a minute: anything sooner is the early one.
+		done <- Run(ctx, RunOptions{IdentityPath: identity, Cloudflared: binary, SyncEvery: time.Minute, OnlyPorts: []int{port}})
+	}()
+	waitFor(t, "the tunnel to start", func() bool { raw, _ := os.ReadFile(starts); return len(raw) > 0 })
+	waitFor(t, "the first check-in after connecting", func() bool { d.mu.Lock(); defer d.mu.Unlock(); return len(d.reports) >= 2 })
+
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Skipf("the port was taken meanwhile: %v", err)
+	}
+	app := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "<title>Paperless</title>") }))
+	app.Listener.Close()
+	app.Listener = listener
+	app.Start()
+	defer app.Close()
+
+	waitFor(t, "the new app to be reported", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		last := d.reports[len(d.reports)-1]
+		return len(last.Found) == 1 && last.Found[0].Port == port && last.Found[0].Title == "Paperless"
+	})
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("stopping: %v", err)
 	}
 }

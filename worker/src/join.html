@@ -269,12 +269,21 @@ function install(file,services) {
       links.append(a)
     } catch {}
   }
+  // The password comes first and is copied by the download itself: once the file opens, the
+  // system asks for it in a window that covers this page.
+  const secret=file.password?el('div','',el('strong','','File password'),copyBox(file.password,'password'),
+    el('div','sub','You’ll be asked for this once. Downloading copies it, ready to paste.')):''
+  if (file.password) download.addEventListener('click',()=>{
+    navigator.clipboard?.writeText(file.password).then(()=>warn('Password copied. Paste it when your device asks for it.'),()=>{})
+  })
   screen(3,'Install your certificate',p('Your device is approved. Keep this page open until installation is complete. You can’t download this file again after leaving.'),
-    download,el('div','',el('strong','','File password'),copyBox(file.password,'password')),
+    secret,download,
     el('ol','',...file.steps.map(step=>el('li','',step))),
     el('h2','',links.childElementCount?'Try a service':'You’re almost done'),
     p(links.childElementCount?'After installation, open a service and choose your certificate if asked.':'Once installed, you can open private services when the owner adds them.'),links,
     button('Done',()=>{
+      // The dashboard, at this same address, reads this to know the browser has a certificate.
+      try {localStorage.setItem('portico.device.'+location.hostname,'1')} catch {}
       keepOpen=false
       URL.revokeObjectURL(download.href)
       screen(3,'Device added',p('You can close this page.'),links)

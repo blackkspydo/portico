@@ -81,7 +81,7 @@ dashboard only if the same fingerprint appears there.
 your machines; choose "Make available" on one, give it a name, and pick private or public. A
 private service needs at least one device first: under Devices choose "Add this device" on the
 phone or laptop you are using, or "Add another device" to get a QR code for a different one, and
-install the certificate file it gives you with the password shown. The address starts working
+install the certificate file it gives you, pasting the password it copies for you. The address starts working
 about a minute later.
 
 A machine only ever serves apps on its own `localhost`, and refuses a few ports that should never

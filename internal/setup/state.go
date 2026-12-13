@@ -43,6 +43,12 @@ type State struct {
 	// APITokenID identifies the Worker's Cloudflare API token. The token's value is
 	// never written here; only the Worker holds it.
 	APITokenID string `json:"api_token_id,omitempty"`
+
+	// Which dashboard was last published in full, and by which version of portico.
+	// Empty when that is not known: an install made before this was recorded, or a
+	// run that did not finish. See bundle.Hash.
+	DashboardHash    string `json:"dashboard_hash,omitempty"`
+	DashboardVersion string `json:"dashboard_version,omitempty"`
 }
 
 // Version 2 added the machine rule and the dashboard's token. Older builds refuse a

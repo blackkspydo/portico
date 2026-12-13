@@ -67,6 +67,7 @@ For a service that shows as failed, see [when a service fails](services.html#whe
 **You get a 403 page from Cloudflare.** The browser did not show one of your certificates.
 
 - Is this device on the list under Devices? If not, [add it](devices.html).
+- Is it a computer that is on your list of machines? That lets it serve apps, not open private addresses. It needs a certificate as well, like any other device. On that computer itself, `http://localhost:<port>` reaches the app without one.
 - Did the browser ask which certificate to use? If you dismissed the question, close the browser completely and open the address again.
 - Firefox keeps its own certificate list. Import the file there too.
 - On an iPhone or iPad, the profile has to be installed in Settings after it is downloaded. Downloading alone is not enough.

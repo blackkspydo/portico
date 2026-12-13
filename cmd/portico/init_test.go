@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/blackkspydo/portico/internal/bundle"
 	"github.com/blackkspydo/portico/internal/cf"
 	"github.com/blackkspydo/portico/internal/setup"
 )
@@ -190,6 +191,8 @@ func TestInitAgainKeepsWhoMayLogIn(t *testing.T) {
 	}
 	state, _ := setup.LoadState(h.statePath())
 	same(t, h.out.String(), `Updating Portico at https://portico.example.com
+This replaces the dashboard there with the one from Portico dev.
+Publishing it needs your Cloudflare login. Your machines, services and devices are kept.
 ✓ Using your domain example.com
 
 This will update your dashboard at https://portico.example.com in your Cloudflare account (Home).
@@ -198,6 +201,54 @@ This computer stays on your list of machines as "attic-pi".
 
 Go ahead? [Y/n] Nothing was changed.
 `)
+}
+
+func TestInitAgainWithNothingToUpdateDoesNotLogIn(t *testing.T) {
+	record := func(h *harness, hash, from string) {
+		t.Helper()
+		state, err := setup.LoadState(h.statePath())
+		if err != nil || state == nil {
+			t.Fatalf("no state: %v", err)
+		}
+		state.DashboardHash, state.DashboardVersion = hash, from
+		if err := setup.SaveState(h.statePath(), state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The harness fails any login. With the dashboard current there is none, and it
+	// does not even need a terminal to ask on.
+	h := newHarness(t, "", false)
+	h.setUp("portico.example.com")
+	record(h, bundle.Hash(), "dev")
+	if code := h.run("init"); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.errs.String())
+	}
+	contains(t, h.out.String(), "Your dashboard at https://portico.example.com is already up to date", "portico init --force")
+
+	// --force goes on to the login, and says why.
+	h = newHarness(t, "n\n", true)
+	h.setUp("portico.example.com")
+	record(h, bundle.Hash(), "dev")
+	h.fakeCloudflare(zone("example.com", "active"))
+	if code := h.run("init", "--force"); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.errs.String())
+	}
+	contains(t, h.out.String(), "It will be published again as asked.", "Go ahead?")
+
+	// A dashboard from another version is updated, and the versions are named first.
+	h = newHarness(t, "n\n", true)
+	h.setUp("portico.example.com")
+	record(h, "0123456789abcdef", "0.1.1")
+	h.fakeCloudflare(zone("example.com", "active"))
+	if code := h.run("init"); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.errs.String())
+	}
+	contains(t, h.out.String(), "The dashboard there is from Portico 0.1.1. This replaces it with the one from dev.", "Go ahead?")
+
+	// And status says so too.
+	h.out.buf.Reset()
+	h.run("status")
+	contains(t, h.out.String(), "Your dashboard is from Portico 0.1.1, and this portico is dev.", "portico init")
 }
 
 // The one switch people miss is impossible to miss.

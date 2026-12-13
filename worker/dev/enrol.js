@@ -20,12 +20,12 @@ window.PorticoEnrol = {
       async finish() {
         return {
           blob:new Blob(['Portico preview only. No certificate.'],{type:'application/octet-stream'}),
-          filename:'portico-preview.'+(ios?'mobileconfig':'p12'), password:'Pine-7625-Wren',
+          filename:'portico-preview.'+(ios?'mobileconfig':'p12'), password:ios?'':'pine-7625-wren',
           steps:shared?['This preview file cannot be installed. In Portico, copy the .p12 file to each device.',
             'On each device, open the file and enter the password above.']:
             ['This preview file cannot be installed. In Portico, open the downloaded file.',
               ios?'Go to Settings and tap Profile Downloaded.':'Follow the prompts to install the certificate.',
-              'Enter the password above when asked.']
+              ios?'Tap Install and enter your device passcode.':'Paste the password when asked.']
         }
       }
     }
