@@ -1,7 +1,7 @@
 name: Docs
 
-# Checks that the documentation site in site/ builds. Publishing is done by Cloudflare
-# Pages, which watches this repository and runs the same build (see site/README.md).
+# Checks that the documentation site in site/ builds. Publishing to Cloudflare Pages is
+# a separate step, done by hand (see site/README.md).
 
 on:
   push:

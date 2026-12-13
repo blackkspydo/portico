@@ -24,15 +24,16 @@ order: 1               # its place within the section
 
 ## Publishing
 
-Cloudflare Pages builds and serves the site. The project is connected to this repository
-with these settings:
+The site is served by Cloudflare Pages, from a project called `portico-docs` with the
+address `portico.blackkspydo.com`. It is uploaded directly, so a push to `main` does not
+publish by itself. To publish, build and upload:
 
-| Setting | Value |
-|---|---|
-| Production branch | `main` |
-| Build command | `cd site && go run . -out _site` |
-| Build output directory | `site/_site` |
-| Environment variable | `GO_VERSION` = the version in `site/go.mod` |
+```sh
+make docs
+cd site && npx wrangler pages deploy _site --project-name portico-docs --branch main
+```
 
-Every push to `main` is published, and every pull request gets a preview address.
+`wrangler` asks you to log in to Cloudflare the first time, or reads `CLOUDFLARE_API_TOKEN`
+(a token with "Pages Write" on the account) and `CLOUDFLARE_ACCOUNT_ID`.
+
 `static/_headers` makes Cloudflare serve the installer as plain text.
