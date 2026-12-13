@@ -1,0 +1,40 @@
+{{/* The header and footer of the pages outside the docs. */}}
+{{define "header"}}<header class="top">
+  <a class="brand" href="index.html"><svg width="24" height="26" viewBox="0 0 30 32" fill="currentColor" aria-hidden="true"><path d="M1 29V16a14 14 0 1 1 28 0v13h-5V16a9 9 0 1 0-18 0v13z"/><path d="M9 29V16a6 6 0 1 1 12 0v13h-5V16a1 1 0 1 0-2 0v13z"/></svg><span>Portico</span></a>
+  <nav class="links" aria-label="Site">
+    <a href="architecture.html"{{if eq . "architecture"}} aria-current="page"{{end}}>Architecture</a>
+    <a href="docs/index.html">Docs</a>
+    <a href="https://github.com/blackkspydo/portico">GitHub</a>
+  </nav>
+</header>{{end}}
+
+{{define "footer"}}<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-about">
+      <a class="brand" href="index.html"><svg width="20" height="22" viewBox="0 0 30 32" fill="currentColor" aria-hidden="true"><path d="M1 29V16a14 14 0 1 1 28 0v13h-5V16a9 9 0 1 0-18 0v13z"/><path d="M9 29V16a6 6 0 1 1 12 0v13h-5V16a1 1 0 1 0-2 0v13z"/></svg><span>Portico</span></a>
+      <p>One dashboard for reaching the services on your own machines, in your own Cloudflare account.</p>
+    </div>
+    <nav aria-label="Product">
+      <h2>Product</h2>
+      <a href="index.html#how">How it works</a>
+      <a href="docs/getting-started.html">Get started</a>
+      <a href="docs/status.html">Status and roadmap</a>
+    </nav>
+    <nav aria-label="Documentation">
+      <h2>Documentation</h2>
+      <a href="docs/index.html">Overview</a>
+      <a href="docs/machines.html">Machines</a>
+      <a href="docs/services.html">Services</a>
+      <a href="docs/devices.html">Devices</a>
+      <a href="docs/cli.html">Command reference</a>
+    </nav>
+    <nav aria-label="Project">
+      <h2>Project</h2>
+      <a href="docs/security.html">Security</a>
+      <a href="architecture.html">Architecture</a>
+      <a href="https://github.com/blackkspydo/portico">GitHub</a>
+      <a href="https://github.com/blackkspydo/portico/issues">Report a problem</a>
+    </nav>
+  </div>
+  <p class="foot-legal">Open source under the MIT licence. Not made by, or affiliated with, Cloudflare.</p>
+</footer>{{end}}

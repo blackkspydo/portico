@@ -5,6 +5,8 @@
 | Address | Comes from |
 |---|---|
 | `/` | `landing.html`, with `static/landing.css` |
+| `/architecture` | `architecture.html`, with `static/arch.css` and `static/arch.js` |
+| both of those | their shared header and footer, from `chrome.html` |
 | `/docs/` | the Markdown files in `content/`, plus `docs/API.md`, inside `layout.html` |
 | `/install.sh` | `scripts/install.sh`, which is what the install command downloads |
 | everything else | `static/` |

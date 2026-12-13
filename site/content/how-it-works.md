@@ -6,6 +6,8 @@ order: 1
 ---
 Portico adds no servers of its own. It arranges parts that Cloudflare already provides, in your account, and gives you one place to see and change them.
 
+To watch the traffic move, see the [animated architecture page](../architecture.html).
+
 ## The parts
 
 | Part | Built with | Runs on |

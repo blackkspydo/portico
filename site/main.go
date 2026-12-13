@@ -113,11 +113,20 @@ func build(out string) error {
 		}
 		return a.Order < b.Order
 	})
-	landing, err := os.ReadFile("landing.html")
-	if err != nil {
-		return err
+	// The pages outside the docs are finished HTML that share a header and footer.
+	rootPages := map[string]string{}
+	for file, source := range map[string]string{"index.html": "landing.html", "architecture.html": "architecture.html"} {
+		t, err := template.ParseFiles("chrome.html", source)
+		if err != nil {
+			return err
+		}
+		var buf bytes.Buffer
+		if err := t.ExecuteTemplate(&buf, source, nil); err != nil {
+			return fmt.Errorf("%s: %w", source, err)
+		}
+		rootPages[file] = buf.String()
 	}
-	if err := checkLinks(pages, string(landing)); err != nil {
+	if err := checkLinks(pages, rootPages); err != nil {
 		return err
 	}
 
@@ -135,9 +144,10 @@ func build(out string) error {
 	if err != nil {
 		return err
 	}
-	// The landing page is a finished HTML file. Everything else is a page of the docs.
-	if err := os.WriteFile(filepath.Join(out, "index.html"), stamp(landing), 0o644); err != nil {
-		return err
+	for file, html := range rootPages {
+		if err := os.WriteFile(filepath.Join(out, file), stamp([]byte(html)), 0o644); err != nil {
+			return err
+		}
 	}
 	type group struct {
 		Name  string
@@ -182,7 +192,7 @@ func build(out string) error {
 	if err := os.WriteFile(filepath.Join(out, "install.sh"), installer, 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("Wrote the landing page and %d pages of docs to %s\n", len(pages), out)
+	fmt.Printf("Wrote %d pages and %d pages of docs to %s\n", len(rootPages), len(pages), out)
 	return nil
 }
 
@@ -254,9 +264,12 @@ var (
 
 // checkLinks fails the build when a page links to a page, heading or file that is not
 // there, so a renamed page cannot leave a dead link behind.
-func checkLinks(pages []*page, landing string) error {
+func checkLinks(pages []*page, rootPages map[string]string) error {
 	type doc struct{ file, body string }
-	docs := []doc{{"index.html", landing}}
+	var docs []doc
+	for file, html := range rootPages {
+		docs = append(docs, doc{file, html})
+	}
 	for _, p := range pages {
 		docs = append(docs, doc{path.Join(docsDir, p.Slug+".html"), string(p.Body)})
 	}

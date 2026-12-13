@@ -1,0 +1,106 @@
+/* The architecture page. It builds on style.css and landing.css. */
+.landing .hero.small {padding-top:64px; padding-bottom:20px}
+.hero.small h1 {font-size:clamp(34px,5.4vw,54px)}
+.landing .links a[aria-current] {color:var(--ink)}
+.landing .arch-main {padding-top:16px; max-width:1160px}
+
+.arch-tabs {display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin-bottom:18px}
+.arch-tabs button {
+  font:inherit; font-size:14.5px; font-weight:600; padding:8px 15px; border-radius:99px; cursor:pointer;
+  border:1px solid var(--edge); background:var(--surface); color:var(--muted);
+}
+.arch-tabs button:hover {color:var(--ink); border-color:var(--muted)}
+.arch-tabs button[aria-selected=true] {background:var(--ink); color:var(--surface); border-color:transparent}
+.arch-scroll {overflow-x:auto; border:1px solid var(--edge); border-radius:18px; background:var(--surface); box-shadow:0 30px 70px -40px #18181455}
+.arch-canvas {min-width:780px; padding:10px}
+#arch-svg {display:block; width:100%; height:auto; font-family:inherit}
+
+#arch-svg .zone rect {fill:var(--soft); stroke:var(--line)}
+#arch-svg .zone.cf rect {fill:color-mix(in srgb,var(--warm) 45%,var(--soft)); stroke:color-mix(in srgb,var(--brand) 30%,var(--line))}
+#arch-svg .zone text {font-size:11.5px; font-weight:650; letter-spacing:.07em; fill:var(--muted)}
+#arch-svg .zone.cf text {fill:var(--accent)}
+#arch-svg .row {font-size:12px; fill:var(--muted); text-anchor:middle; font-style:italic}
+#arch-svg .n rect {fill:var(--surface); stroke:var(--edge); stroke-width:1.5; transition:stroke .25s, fill .25s, filter .25s}
+#arch-svg .nt {font-size:15px; font-weight:650; fill:var(--ink); text-anchor:middle; letter-spacing:-.2px}
+#arch-svg .ns {font-size:11.5px; fill:var(--muted); text-anchor:middle}
+#arch-svg .n.ok rect {stroke:var(--green); fill:var(--mint); filter:drop-shadow(0 0 10px color-mix(in srgb,var(--green) 40%,transparent))}
+#arch-svg .n.no rect {stroke:var(--red); fill:var(--rose); filter:drop-shadow(0 0 10px color-mix(in srgb,var(--red) 40%,transparent))}
+#arch-svg .n.no {animation:arch-shake .35s}
+#arch-svg .e {fill:none; stroke:var(--edge); stroke-width:1.75; marker-end:url(#arr); transition:stroke .2s}
+#arch-svg .e.lit {stroke:var(--brand); stroke-width:2.5; stroke-dasharray:7 6; animation:arch-flow .5s linear infinite}
+#arch-svg .e.lit.back {animation-direction:reverse; marker-end:none; marker-start:url(#arr)}
+#arch-svg .e.lit.ok {stroke:var(--green)}
+#arch-svg .e.lit.no {stroke:var(--red)}
+#arch-svg .e.lit.plain {stroke:var(--muted)}
+#arch-svg .dot {fill:var(--brand); stroke:var(--surface); stroke-width:2.5; filter:drop-shadow(0 0 7px var(--brand))}
+#arch-svg .dot.ok {fill:var(--green); filter:drop-shadow(0 0 7px var(--green))}
+#arch-svg .dot.no {fill:var(--red); filter:drop-shadow(0 0 7px var(--red))}
+#arch-svg .dot.plain {fill:var(--muted); filter:none}
+#arch-svg .badge {animation:arch-pop .3s cubic-bezier(.2,.9,.3,1.4)}
+#arch-svg .badge rect {fill:var(--green)}
+#arch-svg .badge.no rect {fill:var(--red)}
+#arch-svg .badge text {font-size:11.5px; font-weight:700; fill:var(--surface); text-anchor:middle}
+.arch.paused #arch-svg * {animation-play-state:paused!important}
+
+.arch-foot {display:flex; gap:20px; align-items:flex-start; margin-top:22px}
+.arch-steps {flex:1; margin:0; padding:0; list-style:none; counter-reset:s; display:grid; gap:4px; min-height:230px; align-content:start}
+.landing .arch-steps li {
+  counter-increment:s; position:relative; margin:0; padding:9px 14px 9px 46px; border-radius:11px; max-width:none;
+  color:var(--muted); opacity:.45; transition:opacity .3s, background .3s, color .3s; line-height:1.5;
+}
+.arch-steps li::before {
+  content:counter(s); position:absolute; left:11px; top:9px; width:24px; height:24px; border-radius:50%;
+  display:grid; place-items:center; font-size:12.5px; font-weight:700; background:var(--soft); color:var(--muted);
+}
+.landing .arch-steps li.on {opacity:1; color:var(--ink)}
+.landing .arch-steps li.now {background:var(--warm)}
+.arch-steps li.now::before {background:var(--brand); color:#fff}
+
+.places {list-style:none; margin:26px 0 0; padding:0; display:grid; grid-template-columns:1fr 1.25fr 1fr; gap:14px}
+.places li {margin:0; padding:22px; border-radius:16px; border:1px solid var(--line); background:var(--surface)}
+.places .mid {border-color:color-mix(in srgb,var(--brand) 45%,var(--line)); background:color-mix(in srgb,var(--warm) 55%,var(--surface))}
+.places small, .secrets small {display:block; margin-bottom:6px; font-size:12px; font-weight:650; letter-spacing:.06em; text-transform:uppercase; color:var(--accent)}
+.places p {font-size:15px; line-height:1.55; margin:0}
+.aside {margin-top:22px!important; font-weight:550; color:var(--ink)!important}
+
+.gate-line {list-style:none; margin:30px 0 26px; padding:0; display:grid; grid-template-columns:repeat(4,1fr); gap:0; position:relative}
+.gate-line::before, .gate-line::after {content:""; position:absolute; top:17px; left:12.5%; height:3px; border-radius:2px}
+.gate-line::before {right:12.5%; background:var(--line)}
+.gate-line::after {width:75%; background:var(--brand); transform-origin:left; animation:gate-fill 9s ease-in-out infinite}
+.landing .gate-line li {margin:0; padding:0 12px; text-align:center; position:relative; z-index:1; animation:gate-step 9s ease-in-out infinite; color:var(--muted)}
+.gate-line li:nth-child(2) {animation-delay:2.1s}
+.gate-line li:nth-child(3) {animation-delay:4.2s}
+.gate-line li:nth-child(4) {animation-delay:6.3s}
+.gate-line b {
+  width:36px; height:36px; margin:0 auto 14px; border-radius:50%; display:grid; place-items:center;
+  background:var(--surface); border:2px solid var(--edge); color:var(--muted); font-size:14.5px;
+  animation:gate-dot 9s ease-in-out infinite; animation-delay:inherit;
+}
+.gate-line h3 {font-size:16px}
+.gate-line p {font-size:14px; line-height:1.5; margin:0 auto; max-width:16em}
+.gate-line li:nth-child(4) b {animation-name:gate-dot-last}
+
+@keyframes arch-flow {to {stroke-dashoffset:-13}}
+@keyframes arch-pop {from {opacity:0; transform:translateY(6px)}}
+@keyframes arch-shake {25% {transform:translateX(-4px)} 75% {transform:translateX(4px)}}
+@keyframes gate-fill {0% {transform:scaleX(0)} 70%,92% {transform:scaleX(1)} 100% {transform:scaleX(1); opacity:0}}
+@keyframes gate-step {0%,100% {opacity:.55} 4%,60% {opacity:1}}
+@keyframes gate-dot {0%,2% {border-color:var(--edge); background:var(--surface); color:var(--muted)} 5%,100% {border-color:var(--brand); background:var(--brand); color:#fff}}
+@keyframes gate-dot-last {0%,2% {border-color:var(--edge); background:var(--surface); color:var(--muted)} 5%,100% {border-color:var(--green); background:var(--green); color:#fff}}
+
+@media (max-width:860px) {
+  .places {grid-template-columns:minmax(0,1fr)}
+  .gate-line {grid-template-columns:minmax(0,1fr); gap:22px}
+  .gate-line::before, .gate-line::after {display:none}
+  .landing .gate-line li {text-align:left; padding:0 0 0 52px}
+  .gate-line b {position:absolute; left:0; top:0; margin:0}
+  .gate-line p {margin:0; max-width:none}
+  .arch-foot {flex-direction:column-reverse; align-items:stretch}
+  .arch-foot .demo-pause {align-self:flex-end}
+}
+@media (prefers-reduced-motion:reduce) {
+  #arch-svg *, .gate-line *, .gate-line::after {animation:none!important; transition:none!important}
+  .gate-line::after {transform:none}
+  .landing .gate-line li {opacity:1}
+  .gate-line b {border-color:var(--brand); background:var(--brand); color:#fff}
+}

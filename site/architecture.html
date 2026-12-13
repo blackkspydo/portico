@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Architecture · Portico</title>
+<meta name="description" content="How Portico works, drawn: the path a request takes from your phone to an app at home, what stops a stranger, how machines stay in step with the dashboard, and where every secret lives.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="landing.css">
+<link rel="stylesheet" href="arch.css">
+</head>
+<body class="landing arch">
+<a class="skip" href="#main">Skip to the page</a>
+{{template "header" "architecture"}}
+
+<main id="main">
+
+<section class="hero small">
+  <p class="eyebrow">Architecture</p>
+  <h1>How a request gets home</h1>
+  <p class="lede">Portico adds no servers of its own. It arranges parts Cloudflare already provides, inside your account, and a small program on each machine. Pick a story and watch where the traffic goes.</p>
+</section>
+
+<section class="arch-main">
+  <div class="arch" id="arch">
+    <div class="arch-tabs" role="tablist" aria-label="Stories"></div>
+    <div class="arch-scroll"><div class="arch-canvas">
+<svg id="arch-svg" viewBox="0 0 1040 470" role="img" aria-label="Diagram: your devices on the left, your Cloudflare account in the middle, your machines at home on the right, joined by the paths that requests take.">
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 9 5 1 9" fill="none" stroke="context-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+  <g class="zone"><rect x="12" y="12" width="216" height="446" rx="18"/><text x="34" y="42">ANYWHERE</text></g>
+  <g class="zone cf"><rect x="276" y="12" width="444" height="446" rx="18"/><text x="298" y="42">YOUR CLOUDFLARE ACCOUNT</text></g>
+  <g class="zone"><rect x="768" y="12" width="260" height="446" rx="18"/><text x="790" y="42">AT HOME</text></g>
+  <text class="row" x="498" y="76">Traffic to your apps</text>
+  <text class="row" x="396" y="298">The dashboard</text>
+  <path class="e" id="e-anyone" d="M210 92 C 262 92, 262 122, 306 126"/>
+  <path class="e" id="e-device" d="M210 228 C 262 228, 262 150, 306 144"/>
+  <path class="e" id="e-gate" d="M486 135 L 546 135"/>
+  <path class="e" id="e-tunnel" d="M666 135 L 806 135"/>
+  <path class="e" id="e-local" d="M898 165 L 898 207"/>
+  <path class="e" id="e-login" d="M210 252 C 262 252, 262 345, 306 345"/>
+  <path class="e" id="e-dash" d="M486 345 L 516 345"/>
+  <path class="e" id="e-api" d="M560 315 C 560 240, 396 250, 396 169"/>
+  <path class="e" id="e-sync" d="M806 372 L 696 352"/>
+  <path class="e" id="e-config" d="M990 375 C 1018 375, 1018 135, 994 135"/>
+  <g class="n" id="n-anyone"><rect x="40" y="62" width="170" height="60" rx="12"/><text class="nt" x="125.0" y="89.0">Anyone else</text><text class="ns" x="125.0" y="107.0">No certificate</text></g>
+  <g class="n" id="n-device"><rect x="40" y="210" width="170" height="60" rx="12"/><text class="nt" x="125.0" y="237.0">Your devices</text><text class="ns" x="125.0" y="255.0">Browser + certificate</text></g>
+  <g class="n" id="n-edge"><rect x="306" y="105" width="180" height="60" rx="12"/><text class="nt" x="396.0" y="132.0">Firewall rule</text><text class="ns" x="396.0" y="150.0">Checks the certificate</text></g>
+  <g class="n" id="n-tunnel"><rect x="546" y="105" width="120" height="60" rx="12"/><text class="nt" x="606.0" y="132.0">Tunnel</text><text class="ns" x="606.0" y="150.0">One per machine</text></g>
+  <g class="n" id="n-access"><rect x="306" y="315" width="180" height="60" rx="12"/><text class="nt" x="396.0" y="342.0">Access login</text><text class="ns" x="396.0" y="360.0">Only your email</text></g>
+  <g class="n" id="n-dash"><rect x="516" y="315" width="180" height="60" rx="12"/><text class="nt" x="606.0" y="342.0">Dashboard</text><text class="ns" x="606.0" y="360.0">Worker + database</text></g>
+  <g class="n" id="n-cfd"><rect x="806" y="105" width="184" height="60" rx="12"/><text class="nt" x="898.0" y="132.0">cloudflared</text><text class="ns" x="898.0" y="150.0">Dials out to Cloudflare</text></g>
+  <g class="n" id="n-app"><rect x="806" y="207" width="184" height="60" rx="12"/><text class="nt" x="898.0" y="234.0">Your app</text><text class="ns" x="898.0" y="252.0">localhost:3000</text></g>
+  <g class="n" id="n-agent"><rect x="806" y="345" width="184" height="60" rx="12"/><text class="nt" x="898.0" y="372.0">portico</text><text class="ns" x="898.0" y="390.0">Signs every request</text></g>
+  <g id="arch-packets"></g>
+  <g id="arch-badges"></g>
+</svg>
+    </div></div>
+    <div class="arch-foot">
+      <ol class="arch-steps" aria-live="polite"></ol>
+      <button type="button" class="demo-pause" id="arch-pause" aria-pressed="false">Pause</button>
+    </div>
+    <noscript><p>The diagram shows three places. Your devices reach Cloudflare, where a firewall rule checks their certificate. Requests that pass go down a tunnel to cloudflared on your machine, which hands them to your app on localhost. Separately, the portico program on each machine sends signed reports to your dashboard.</p></noscript>
+  </div>
+</section>
+
+<section class="band">
+  <div>
+    <h2>Three places, and what lives in each</h2>
+    <ul class="places">
+      <li>
+        <small>Anywhere</small>
+        <h3>Your devices</h3>
+        <p>A phone, tablet or laptop with a browser. Each holds a certificate made for it, and the private key that goes with it. Nothing else is installed.</p>
+      </li>
+      <li class="mid">
+        <small>Your Cloudflare account</small>
+        <h3>The gate and the dashboard</h3>
+        <p>One firewall rule that lists every private address and every device. A tunnel for each machine. A DNS record for each service. The dashboard: a Worker with a small database, behind a login only your email passes.</p>
+      </li>
+      <li>
+        <small>At home</small>
+        <h3>Your machines</h3>
+        <p>The <code>portico</code> program, and Cloudflare's <code>cloudflared</code>, which it starts and watches. Your apps stay on <code>localhost</code>, untouched. No port is opened on your router.</p>
+      </li>
+    </ul>
+    <p class="aside">Missing from the picture: anything run by the Portico project. There is no such thing.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Gate first, address last</h2>
+  <p>A new private service is guarded before it can be found. This is why it spends up to a minute as "starting".</p>
+  <ol class="gate-line">
+    <li><b>1</b><h3>You choose "Make available"</h3><p>The dashboard records the service. It has no address yet.</p></li>
+    <li><b>2</b><h3>The rule is written</h3><p>Cloudflare's firewall rule now covers the address, and lists your devices.</p></li>
+    <li><b>3</b><h3>Two confirmations</h3><p>Thirty seconds pass for the rule to take effect, and the machine reports it serves that port.</p></li>
+    <li><b>4</b><h3>The address is created</h3><p>Only now does the DNS record exist. It never pointed at anything unguarded.</p></li>
+  </ol>
+  <p>The same order runs backwards when something breaks: a failure half way leaves a service closed, never open.</p>
+</section>
+
+<section class="band">
+  <div>
+    <h2>Where each secret lives</h2>
+    <ul class="cards secrets">
+      <li><small>On the device</small><h3>A device's private key</h3><p>Made in that device's browser. The dashboard only signs the certificate and never sees the key.</p></li>
+      <li><small>On the machine</small><h3>A machine's signing key</h3><p>An Ed25519 key made when the machine joins. Every request it sends is signed with it, and replays are refused.</p></li>
+      <li><small>On the machine</small><h3>A tunnel's secret</h3><p>Invented by the machine. The dashboard stores only a hash, and a file on the machine decides what the tunnel serves.</p></li>
+      <li><small>In the Worker only</small><h3>The dashboard's API token</h3><p>Limited to tunnels in the account, and DNS, certificates and firewall rules on one domain. It cannot edit logins.</p></li>
+      <li><small>Nowhere, afterwards</small><h3>Your Cloudflare login</h3><p>Used during setup and updates, then handed back. An install keeps working without it.</p></li>
+      <li><small>With Cloudflare</small><h3>Your traffic in transit</h3><p>Cloudflare ends the TLS connection, as it does for any site it serves. Portico does not change that.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="closing">
+  <h2>Want the detail?</h2>
+  <div class="buttons">
+    <a class="button primary" href="docs/how-it-works.html">How it works, in words</a>
+    <a class="button" href="docs/security.html">The security rules</a>
+  </div>
+</section>
+
+</main>
+
+{{template "footer"}}
+<script src="site.js" defer></script>
+<script src="arch.js" defer></script>
+</body>
+</html>
