@@ -127,9 +127,8 @@ The earlier commands `portico agent pair --url <address>`, `portico agent run` a
 On a computer without a browser, set `PORTICO_CF_API_TOKEN` to a Cloudflare API token and run
 `portico init --yes --email you@example.com`.
 
-The default login only works for members of the Cloudflare account that registered the project's
-development OAuth client. Until a public client ships, register your own and set
-`PORTICO_OAUTH_CLIENT_ID`, or use an API token.
+The browser login uses the project's public Cloudflare OAuth client. To use one of your own, set
+`PORTICO_OAUTH_CLIENT_ID`.
 
 ## Building
 

@@ -43,7 +43,7 @@ Run `portico init` again, and on the permission page switch on **Account API Tok
 
 ## The login is refused during setup
 
-Until Portico has a public release, its built-in login only works for members of the Cloudflare account that registered the project's development client. See [the browser login](status.html#the-browser-login) for the two ways round it.
+The login is open to any Cloudflare user, so a refusal usually means the browser is signed in to a different Cloudflare account than you meant, or the permission page was closed before choosing Authorize. Run `portico init` again. If it keeps failing, there are [two ways round it](status.html#the-browser-login).
 
 ## A machine shows as offline
 

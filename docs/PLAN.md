@@ -186,8 +186,8 @@ Checked again on 13 December 2026 against the final build, on a throwaway instal
    named people by email. That needs a Cloudflare login rule per service, and the dashboard's token
    is deliberately not allowed to edit login rules (rule 6); it wants its own design.
 4. **VPN route.** Not started. Configure enrolment, routes and split tunnelling for Cloudflare One Agent.
-5. **Release.** Build and release tooling is in the repository. Still to do by the owner: verify
-   the project domain with Cloudflare, make the OAuth client public, and tag a release.
+5. **Release.** Build and release tooling is in the repository. Done: the OAuth client is public and
+   verified for portico.blackkspydo.com, and v0.1.0 is released.
 
 ## Known gaps
 

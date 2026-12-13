@@ -42,8 +42,6 @@ portico init
 
 This opens Cloudflare in your browser and asks for permission.
 
-> **The browser login is not open to everyone yet.** Until the project's Cloudflare login is made public, it only works for members of the account that registered it. Everyone else sets up [with an API token](cli.html#without-a-browser), which does the same job. [Why](status.html#the-browser-login).
-
 > **Switch on "Account API Tokens Write".** On Cloudflare's permission page it is listed under "Sensitive scopes", and Cloudflare leaves it off. Switch it on before you choose Authorize. Without it the dashboard cannot connect any machine. Portico uses it once, to make the [narrow token](security.html#a-narrow-token) the dashboard itself runs with.
 
 Back in the terminal, Portico asks which domain to use, shows what it will create, and asks before changing anything:

@@ -40,9 +40,9 @@ These were run end to end against a real Cloudflare account on the free plan, mo
 
 ## The browser login
 
-The one-click login in `portico init` uses a Cloudflare OAuth client that belongs to the project. Until the project's domain is verified with Cloudflare and that client is made public, the login only works for members of the Cloudflare account that registered it.
+The one-click login in `portico init` uses a Cloudflare OAuth client that belongs to the project. It is public, so any Cloudflare user can authorise it, and Cloudflare has verified that it belongs to `portico.blackkspydo.com`. It has no secret: the login uses PKCE and answers on `127.0.0.1` on your own computer.
 
-In the meantime there are two ways to set up:
+It has not yet been tried from a Cloudflare account other than the author's. If it does not work for you, there are two other ways to set up:
 
 - Use an API token: see [setting up without a browser](cli.html#without-a-browser).
 - Register an OAuth client of your own in your Cloudflare account and set `PORTICO_OAUTH_CLIENT_ID` to its id.
@@ -51,7 +51,7 @@ Either way, an install does not depend on the project's client afterwards. It is
 
 ## Next
 
-- Verify the project's domain with Cloudflare and make the OAuth client public, so the browser login works for everyone.
+- Try the browser login from a second Cloudflare account.
 - Check certificate installs on real phones, and the command on Windows.
 
 ## Contributing
