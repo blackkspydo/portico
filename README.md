@@ -7,6 +7,8 @@ Cloudflare Tunnel, running entirely in your own Cloudflare account.
 > certificates work and are tested against a real Cloudflare account. The VPN route and sharing with
 > named people are not built. See [docs/PLAN.md](docs/PLAN.md).
 
+**Documentation: <https://blackkspydo.github.io/portico/>**
+
 ## What it does
 
 - **Add machines** (Raspberry Pi, PC, server) with a pairing code. Each gets its own Cloudflare
@@ -135,6 +137,12 @@ development OAuth client. Until a public client ships, register your own and set
 make build    # Go only. The Worker bundle is committed, so Node.js is not needed.
 make test
 make worker   # Rebuild the Worker bundle after changing files under worker/. Needs Node.js and pnpm.
+```
+
+The documentation site is built from the Markdown files in `site/content` by a small Go program:
+
+```sh
+make docs     # Writes the site to site/_site. Open site/_site/index.html to read it.
 ```
 
 ## Licence

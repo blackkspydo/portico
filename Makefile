@@ -1,4 +1,4 @@
-.PHONY: build worker test check
+.PHONY: build worker test check docs
 
 build:
 	go build -o bin/portico ./cmd/portico
@@ -15,3 +15,7 @@ test:
 # Fails if the committed Worker bundle is out of date with its source.
 check: worker
 	git diff --exit-code -- internal/bundle/dist
+
+# Builds the documentation site into site/_site. Needs only Go.
+docs:
+	cd site && go run . -out _site

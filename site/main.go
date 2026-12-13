@@ -1,0 +1,279 @@
+// Command site builds Portico's documentation site: the Markdown pages in content/, and
+// docs/API.md, become plain HTML files in one folder that any static host can serve.
+//
+//	go run . -out _site
+//
+// It is its own Go module so that the Markdown library it needs is never a dependency of
+// the portico command.
+package main
+
+import (
+	"bytes"
+	"flag"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/renderer/html"
+)
+
+// page is one file of the site.
+type page struct {
+	Slug        string // "machines"; the file is machines.html
+	Title       string
+	Description string
+	Section     string
+	Order       int
+	Wide        bool // the home page: no list of headings beside it
+	Body        template.HTML
+	Headings    []heading
+}
+
+type heading struct{ ID, Text string }
+
+// sections is the order of the groups in the side menu. A page names its group in its
+// front matter.
+var sections = []string{"Start", "Guides", "Reference", "Project"}
+
+// extra lists pages whose text lives elsewhere in the repository, so there is one copy.
+var extra = []struct {
+	path string
+	page page
+}{
+	{"../docs/API.md", page{Slug: "api", Title: "Dashboard API", Section: "Reference", Order: 2,
+		Description: "The HTTP API between the dashboard page, the Worker and the machines."}},
+}
+
+var markdown = goldmark.New(
+	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithParserOptions(parser.WithAutoHeadingID()),
+	goldmark.WithRendererOptions(html.WithUnsafe()),
+)
+
+func main() {
+	out := flag.String("out", "_site", "the folder to write the site into")
+	flag.Parse()
+	if err := build(*out); err != nil {
+		fmt.Fprintln(os.Stderr, "site:", err)
+		os.Exit(1)
+	}
+}
+
+func build(out string) error {
+	var pages []*page
+	files, err := filepath.Glob("content/*.md")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		p, err := load(file, page{Slug: strings.TrimSuffix(filepath.Base(file), ".md")})
+		if err != nil {
+			return err
+		}
+		pages = append(pages, p)
+	}
+	for _, e := range extra {
+		p, err := load(e.path, e.page)
+		if err != nil {
+			return err
+		}
+		pages = append(pages, p)
+	}
+	rank := map[string]int{}
+	for i, s := range sections {
+		rank[s] = i
+	}
+	for _, p := range pages {
+		if _, ok := rank[p.Section]; !ok {
+			return fmt.Errorf("%s: section %q is not one of %v", p.Slug, p.Section, sections)
+		}
+	}
+	sort.SliceStable(pages, func(i, j int) bool {
+		a, b := pages[i], pages[j]
+		if rank[a.Section] != rank[b.Section] {
+			return rank[a.Section] < rank[b.Section]
+		}
+		return a.Order < b.Order
+	})
+	if err := checkLinks(pages); err != nil {
+		return err
+	}
+
+	layout, err := template.ParseFiles("layout.html")
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(out); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	type group struct {
+		Name  string
+		Pages []*page
+	}
+	var menu []group
+	for _, s := range sections {
+		g := group{Name: s}
+		for _, p := range pages {
+			if p.Section == s {
+				g.Pages = append(g.Pages, p)
+			}
+		}
+		menu = append(menu, g)
+	}
+	for i, p := range pages {
+		data := map[string]any{"Page": p, "Menu": menu}
+		if i > 0 {
+			data["Previous"] = pages[i-1]
+		}
+		if i < len(pages)-1 {
+			data["Next"] = pages[i+1]
+		}
+		var buf bytes.Buffer
+		if err := layout.Execute(&buf, data); err != nil {
+			return fmt.Errorf("%s: %w", p.Slug, err)
+		}
+		if err := os.WriteFile(filepath.Join(out, p.Slug+".html"), buf.Bytes(), 0o644); err != nil {
+			return err
+		}
+	}
+	// GitHub Pages treats folders that start with an underscore specially unless told not to.
+	if err := os.WriteFile(filepath.Join(out, ".nojekyll"), nil, 0o644); err != nil {
+		return err
+	}
+	if err := copyTree("static", out); err != nil {
+		return err
+	}
+	fmt.Printf("Wrote %d pages to %s\n", len(pages), out)
+	return nil
+}
+
+// load reads a Markdown file. Front matter, when present, is lines of "key: value"
+// between two lines of three dashes; it overrides what was passed in.
+func load(path string, p page) (*page, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if rest, ok := strings.CutPrefix(text, "---\n"); ok {
+		front, body, found := strings.Cut(rest, "\n---\n")
+		if !found {
+			return nil, fmt.Errorf("%s: the front matter is not closed with ---", path)
+		}
+		text = body
+		for _, line := range strings.Split(front, "\n") {
+			key, value, ok := strings.Cut(line, ":")
+			if !ok {
+				continue
+			}
+			value = strings.TrimSpace(value)
+			switch strings.TrimSpace(key) {
+			case "title":
+				p.Title = value
+			case "description":
+				p.Description = value
+			case "section":
+				p.Section = value
+			case "order":
+				if p.Order, err = strconv.Atoi(value); err != nil {
+					return nil, fmt.Errorf("%s: order must be a number", path)
+				}
+			case "wide":
+				p.Wide = value == "true"
+			default:
+				return nil, fmt.Errorf("%s: unknown front matter key %q", path, key)
+			}
+		}
+	}
+	if p.Title == "" || p.Section == "" {
+		return nil, fmt.Errorf("%s: needs a title and a section", path)
+	}
+	var buf bytes.Buffer
+	if err := markdown.Convert([]byte(text), &buf); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	body := buf.String()
+	// The layout prints the title, so a page that opens with the same heading loses it.
+	body = firstHeading.ReplaceAllString(body, "")
+	// A wide table scrolls inside its own box and never widens the page.
+	body = strings.ReplaceAll(body, "<table>", `<div class="table"><table>`)
+	body = strings.ReplaceAll(body, "</table>", "</table></div>")
+	for _, m := range sectionHeading.FindAllStringSubmatch(body, -1) {
+		p.Headings = append(p.Headings, heading{ID: m[1], Text: template.HTMLEscapeString(stripTags.ReplaceAllString(m[2], ""))})
+	}
+	p.Body = template.HTML(body)
+	return &p, nil
+}
+
+var (
+	firstHeading   = regexp.MustCompile(`^\s*<h1[^>]*>.*?</h1>`)
+	sectionHeading = regexp.MustCompile(`<h2 id="([^"]+)">(.*?)</h2>`)
+	stripTags      = regexp.MustCompile(`<[^>]+>`)
+	anyID          = regexp.MustCompile(` id="([^"]+)"`)
+	localLink      = regexp.MustCompile(` (?:href|src|srcset)="([^"#:]*)(#[^"]*)?"`)
+)
+
+// checkLinks fails the build when a page links to a page, heading or file that is not
+// there, so a renamed page cannot leave a dead link behind.
+func checkLinks(pages []*page) error {
+	ids := map[string]map[string]bool{}
+	for _, p := range pages {
+		ids[p.Slug+".html"] = map[string]bool{}
+		for _, m := range anyID.FindAllStringSubmatch(string(p.Body), -1) {
+			ids[p.Slug+".html"][m[1]] = true
+		}
+	}
+	var broken []string
+	for _, p := range pages {
+		for _, m := range localLink.FindAllStringSubmatch(string(p.Body), -1) {
+			target, anchor := m[1], strings.TrimPrefix(m[2], "#")
+			if target == "" {
+				target = p.Slug + ".html"
+			}
+			known, isPage := ids[target]
+			switch {
+			case isPage && (anchor == "" || known[anchor]):
+			case isPage:
+				broken = append(broken, fmt.Sprintf("%s links to %s#%s, and that heading does not exist", p.Slug, target, anchor))
+			default:
+				if _, err := os.Stat(filepath.Join("static", target)); err != nil {
+					broken = append(broken, fmt.Sprintf("%s links to %s, which does not exist", p.Slug, target))
+				}
+			}
+		}
+	}
+	if len(broken) > 0 {
+		return fmt.Errorf("broken links:\n  %s", strings.Join(broken, "\n  "))
+	}
+	return nil
+}
+
+func copyTree(from, to string) error {
+	return filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(from, path)
+		target := filepath.Join(to, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+}
