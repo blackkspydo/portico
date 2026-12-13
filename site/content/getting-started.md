@@ -32,8 +32,6 @@ With Go installed, you can build it from source instead:
 go install github.com/blackkspydo/portico/cmd/portico@latest
 ```
 
-> **Not released yet.** Until the first release is published, the install script and the releases page have nothing to download. Build from source in the meantime.
-
 To pick a release or a place, set `PORTICO_VERSION=v0.1.0` or `PORTICO_INSTALL_DIR=/some/dir` before the install command.
 
 ## 2. Set up your dashboard
@@ -43,6 +41,8 @@ portico init
 ```
 
 This opens Cloudflare in your browser and asks for permission.
+
+> **The browser login is not open to everyone yet.** Until the project's Cloudflare login is made public, it only works for members of the account that registered it. Everyone else sets up [with an API token](cli.html#without-a-browser), which does the same job. [Why](status.html#the-browser-login).
 
 > **Switch on "Account API Tokens Write".** On Cloudflare's permission page it is listed under "Sensitive scopes", and Cloudflare leaves it off. Switch it on before you choose Authorize. Without it the dashboard cannot connect any machine. Portico uses it once, to make the [narrow token](security.html#a-narrow-token) the dashboard itself runs with.
 

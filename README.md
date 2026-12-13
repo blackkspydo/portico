@@ -3,7 +3,7 @@
 One dashboard for reaching the web services on your own machines, privately, from anywhere. Built on
 Cloudflare Tunnel, running entirely in your own Cloudflare account.
 
-> Status: early, and not yet released. Machines, services, private and public addresses, and device
+> Status: early. Machines, services, private and public addresses, and device
 > certificates work and are tested against a real Cloudflare account. The VPN route and sharing with
 > named people are not built. See [docs/PLAN.md](docs/PLAN.md).
 

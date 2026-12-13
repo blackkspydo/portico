@@ -4,7 +4,7 @@ description: What works in Portico today, what has not been checked, and what is
 section: Project
 order: 3
 ---
-Portico is early software and has not had a public release. This page says plainly what you can rely on.
+Portico is early software, at its first releases. This page says plainly what you can rely on.
 
 ## Built and tested
 
@@ -49,10 +49,9 @@ In the meantime there are two ways to set up:
 
 Either way, an install does not depend on the project's client afterwards. It is used for setup and updates only.
 
-## Before a first release
+## Next
 
-- Verify the project's domain with Cloudflare and make the OAuth client public.
-- Tag a release, so the install script has something to download.
+- Verify the project's domain with Cloudflare and make the OAuth client public, so the browser login works for everyone.
 - Check certificate installs on real phones, and the command on Windows.
 
 ## Contributing

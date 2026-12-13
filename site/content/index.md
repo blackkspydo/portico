@@ -6,7 +6,7 @@ order: 1
 ---
 Portico is one dashboard for reaching the web apps on your own machines, privately, from anywhere. It is built on Cloudflare Tunnel and runs entirely in your own Cloudflare account.
 
-> **Early software.** Portico is not yet released. Machines, services, private and public addresses, and device certificates work and are tested against a real Cloudflare account. See [what is built and what is not](status.html).
+> **Early software.** Machines, services, private and public addresses, and device certificates work and are tested against a real Cloudflare account. See [what is built and what is not](status.html).
 
 ## Start here
 

@@ -1016,7 +1016,7 @@ func TestPurgingRemovesThisInstallsTunnelsAndNoOthers(t *testing.T) {
 		"t2": mine + "fedcba9876543210",
 		"t3": mine + "0123456789abcdef-staging",  // starts the same, is not a machine's tunnel
 		"t4": "portico-portico-0123456789abcdef", // named after the install's name, not its ID
-		"t5": "hermes-private-pi",
+		"t5": "someone-elses-tunnel",
 	}
 	// Without permission to remove tunnels, a purge refuses before removing anything.
 	h.fake.denyTunnels = true
