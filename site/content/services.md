@@ -8,10 +8,10 @@ A service is one web app on one machine, with an address under your domain. Ever
 
 ## Make an app available
 
-Under Services the dashboard lists the web apps it found on your machines. Choose **Make available** beside one, then:
+Under Services the dashboard lists the web apps it found on your machines. Choose **Make available** beside one. It asks two things before anything is created:
 
-- **Name.** One to forty lowercase letters, digits and hyphens. It becomes the first part of the address: `grafana` gives `grafana.example.com`.
-- **Who can open it.** Private or public.
+- **Service name.** One to forty lowercase letters, digits and hyphens. It becomes the first part of the address: `grafana` gives `grafana.example.com`. The dashboard suggests the name the machine found; change it to whatever you like. A service cannot be renamed later, so to change its address you remove it and add it again.
+- **Access.** Private or public.
 
 If the app is not on the list, choose **Add by port** and say which machine and which port. The app has to be listening on that machine's `localhost`.
 

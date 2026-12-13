@@ -737,7 +737,7 @@ function renderGuide(found) {
     }],
     ['Add this device',null,body=>body.append(p('Install a certificate once so this device can open private services.'),button('Add this device',()=>enrol(),'primary change'))],
     ['Turn on a service',first&&[first.m.name,first.f],body=>{
-      if (first) body.append(p('We found ',strong(first.f.title||first.f.name),' on '+first.m.name+'. Give it the private address '+first.f.name+'.'+state.domain+'.'),actions(suggest(first.m,first.f),button('Add by port',()=>manual(),'quiet change')))
+      if (first) body.append(p('We found ',strong(first.f.title||first.f.name),' on '+first.m.name+'. Give it a private address, such as '+(validName(first.f.name)?first.f.name:slug(first.f.name))+'.'+state.domain+'.'),actions(suggest(first.m,first.f),button('Add by port',()=>manual(),'quiet change')))
       else body.append(p('Start a web app on your machine or enter the port it uses.'),button('Add by port',()=>manual(),'primary change'))
     }],
     [live?'Your service is live':'Wait for your service to go live',live?.url,body=>{
@@ -863,21 +863,14 @@ function needDevice(resume) {
     actions(cancel(),button('Add this device',()=>enrol(false,resume),'primary change')))
 }
 const validName=value=>/^[a-z0-9][a-z0-9-]{0,39}$/.test(value) && !value.endsWith('-')
+// A name the address can carry, made from whatever the machine called the app.
+const slug=value=>String(value||'').toLowerCase().replace(/[^a-z0-9-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40).replace(/-+$/,'')
+// "Make available" beside an app the machine found. It always asks for the name first:
+// the name becomes the address, and an address cannot be renamed afterwards.
 function suggest(m,f) {
-  const add=action('Make available',async b=>{
-    const data={machineId:m.id,name:f.name,scheme:f.scheme,port:f.port,access:'private'}
-    if (!hasDevice()) return needDevice(()=>manual(data))
-    if (!validName(f.name)) return manual(data)
-    try {
-      await api('services',data)
-      notify('Setting up '+f.name)
-      refresh(true)
-    } catch (err) {
-      if (err.code==='no-devices') return needDevice(()=>manual(data))
-      if (err.code==='name-taken') manual(data)
-      throw err
-    }
-  },'','Adding\u2026')
+  const add=button('Make available',()=>manual(
+    {machineId:m.id,name:validName(f.name)?f.name:slug(f.name),scheme:f.scheme,port:f.port,access:'private'},
+    {title:f.title||f.name,machine:m.name}),'change')
   add.setAttribute('aria-description',(f.title||f.name)+' on '+m.name)
   return add
 }
@@ -896,7 +889,9 @@ function form(submit,...children) {
   node.onsubmit=e=>{e.preventDefault();start()}
   return node
 }
-function manual(data={}) {
+// found is set when the app came from a machine's list: the machine and port are then
+// already known, so only the name and who can open it are asked.
+function manual(data={},found=null) {
   const machines=active()
   if (!machines.length) return show('Connect a machine first',p('Add the computer that runs your app, then enter the port it uses.'),
     actions(cancel(),button('Add a machine',()=>pairing(false),'primary change')))
@@ -925,11 +920,11 @@ function manual(data={}) {
   const save=action('Make available',async b=>{
     if (!fields.reportValidity()) return
     const draft={machineId:machine.value,port:Number(port.value),scheme:scheme.value,name:name.value,access:access.value}
-    if (access.value==='public') return publish(draft,()=>manual(draft))
-    if (!hasDevice()) return needDevice(()=>manual(draft))
+    if (access.value==='public') return publish(draft,()=>manual(draft,found))
+    if (!hasDevice()) return needDevice(()=>manual(draft,found))
     try { await api('services',draft) }
     catch (err) {
-      if (err.code==='no-devices') return needDevice(()=>manual(draft))
+      if (err.code==='no-devices') return needDevice(()=>manual(draft,found))
       throw err
     }
     if (b.isConnected) complete('Setting up '+draft.name)
@@ -940,9 +935,13 @@ function manual(data={}) {
     tip.hidden=!tip.textContent
   }
   access.onchange()
-  const fields=form(save,el('label','','Machine',machine),div('pair',el('label','','Port',port),el('label','','Local protocol',scheme)),
-    el('label','','Service name',name,preview,validation),el('label','','Access',access),tip,actions(cancel(),save))
-  show('Add by port',fields)
+  const naming=el('label','','Service name',name,preview,validation)
+  const fields=found
+    ? form(save,p('Running on '+found.machine+', port '+data.port+'.'),naming,el('label','','Access',access),tip,actions(cancel(),save))
+    : form(save,el('label','','Machine',machine),div('pair',el('label','','Port',port),el('label','','Local protocol',scheme)),
+        naming,el('label','','Access',access),tip,actions(cancel(),save))
+  show(found?'Make '+found.title+' available':'Add by port',fields)
+  if (found) {name.focus();name.select()}
 }
 
 function enrol(shared=false,resume) {
